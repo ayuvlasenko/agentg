@@ -1,0 +1,35 @@
+[project]
+name = "agentg"
+version = "0.1.0"
+description = "Telegram user client for AI agents that test Telegram bots"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Aleksandr Vlasenko", email = "77232221+ayuvlasenko@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "click>=8.5.1",
+    "qrcode>=8.2",
+    "telethon>=1.46.0",
+]
+
+[project.scripts]
+agentg = "agentg.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

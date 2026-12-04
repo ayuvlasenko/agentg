@@ -1,0 +1,509 @@
+import json
+from contextlib import asynccontextmanager
+
+import pytest
+from click.testing import CliRunner
+from telethon import errors, utils
+from telethon.tl import types
+
+from agentg import accounts
+from agentg import cli as cli_module
+from agentg.accounts import Account
+from agentg.cli import cli
+from tests.conftest import make_message
+
+
+def invoke(*args: str, input: str | None = None):
+    result = CliRunner().invoke(cli, list(args), input=input)
+    return result.exit_code, result.stdout, result.stderr
+
+
+def add_app(name: str = "main", api_id: str = "123"):
+    return invoke("app", "add", name, "--api-id", api_id, "--api-hash", "abc")
+
+
+def test_app_commands_add_list_and_switch_the_default():
+    first = add_app("main", "123")
+    second = add_app("second", "456")
+
+    default = invoke("app", "default", "second")
+    removed = invoke("app", "remove", "main")
+    exit_code, stdout, _ = invoke("app", "list")
+
+    assert json.loads(first[1]) == {"app": "main", "api_id": 123, "default": True}
+    assert json.loads(second[1]) == {"app": "second", "api_id": 456, "default": False}
+    assert json.loads(default[1]) == {"default_app": "second"}
+    assert json.loads(removed[1]) == {"removed": "main"}
+    assert exit_code == 0
+    assert json.loads(stdout) == {
+        "apps": [{"name": "second", "api_id": 456, "default": True, "accounts": []}]
+    }
+
+
+def test_login_through_another_app_than_the_accounts_own_is_refused_before_connecting():
+    add_app("main", "123")
+    add_app("second", "456")
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+
+    exit_code, _, stderr = invoke("login", "alice", "--app", "second", "--phone", "+10000000001")
+
+    assert exit_code == 1
+    assert json.loads(stderr)["error"] == "app_mismatch"
+    assert accounts.list_accounts()[0]["app"] == "main"
+
+
+def test_an_empty_password_from_stdin_is_refused_before_any_login_step():
+    alone = invoke("login", "alice", "--password-stdin", input="")
+    with_code = invoke("login", "alice", "--code", "12345", "--password-stdin", input="\n")
+
+    assert alone[0] == with_code[0] == 1
+    assert json.loads(alone[2])["error"] == json.loads(with_code[2])["error"] == "empty_password"
+
+
+def test_command_without_any_account_explains_how_to_log_in():
+    exit_code, stdout, stderr = invoke("whoami")
+
+    assert exit_code == 1
+    assert stdout == ""
+    assert json.loads(stderr)["error"] == "no_account"
+
+
+class CodeRefusingClient:
+    async def is_user_authorized(self):
+        return False
+
+    async def send_code_request(self, phone):
+        raise errors.PhoneNumberInvalidError(request=None)
+
+
+def test_failed_first_login_step_leaves_no_account_and_passes_on_the_requested_app(monkeypatch):
+    apps_requested = []
+
+    @asynccontextmanager
+    async def fake_open_login(account, requested_app, **options):
+        apps_requested.append(requested_app)
+        yield CodeRefusingClient(), accounts.login_app(account, requested_app)
+
+    monkeypatch.setattr(cli_module, "open_login", fake_open_login)
+    add_app("main", "123")
+    add_app("second", "456")
+
+    failed = invoke("login", "alice", "--phone", "+10000000001")
+    retried = invoke("login", "alice", "--app", "second", "--phone", "+10000000001")
+
+    assert failed[0] == retried[0] == 1
+    assert json.loads(failed[2])["error"] == json.loads(retried[2])["error"] == "phone_number_invalid"
+    assert apps_requested == [None, "second"]
+    assert accounts.list_accounts() == []
+    assert invoke("account", "default", "alice")[0] == 1
+
+
+def test_api_id_beyond_what_telegram_accepts_is_refused():
+    exit_code, _, stderr = add_app("main", str(2**31))
+
+    assert exit_code == 2
+    assert "--api-id" in stderr
+    assert accounts.list_apps() == []
+
+
+def test_login_without_terminal_needs_a_phone():
+    add_app()
+
+    exit_code, _, stderr = invoke("login", "alice")
+
+    assert exit_code == 1
+    assert json.loads(stderr)["error"] == "phone_required"
+    assert accounts.list_accounts() == []
+
+
+def test_session_copied_from_another_machine_is_refused_before_connecting():
+    add_app()
+    account = Account("alice")
+    accounts.record_phone(account, "+10000000001", "main")
+    accounts.sessions_dir().mkdir(parents=True)
+    account.session_file.write_text("session")
+    account.binding_file.write_text(json.dumps({"machine_id": "other", "hostname": "macbook"}))
+
+    exit_code, _, stderr = invoke("whoami", "-a", "alice")
+
+    assert exit_code == 3
+    assert json.loads(stderr)["error"] == "session_foreign"
+
+
+def test_removing_a_foreign_session_deletes_it_without_logging_out():
+    account = Account("alice")
+    accounts.record_phone(account, "+10000000001", "main")
+    accounts.sessions_dir().mkdir(parents=True)
+    account.session_file.write_text("session")
+
+    exit_code, stdout, _ = invoke("account", "remove", "alice")
+
+    assert exit_code == 0
+    assert json.loads(stdout) == {"removed": "alice", "logged_out": False}
+    assert not account.session_file.exists()
+
+
+def test_click_needs_exactly_one_button_selector():
+    exit_code, _, stderr = invoke("click", "@bot", "5", "--text", "Yes", "--pos", "0", "0")
+
+    assert exit_code == 2
+    assert "exactly one" in stderr
+
+
+def test_chats_refuses_a_limit_below_one():
+    exit_code, _, stderr = invoke("chats", "--limit", "0")
+
+    assert exit_code == 2
+    assert "Invalid value for '--limit'" in stderr
+
+
+def test_negative_chat_id_is_taken_as_the_peer_not_as_an_option():
+    add_app()
+    account = Account("alice")
+    accounts.record_phone(account, "+10000000001", "main")
+    accounts.sessions_dir().mkdir(parents=True)
+    account.session_file.write_text("session")
+
+    exit_code, _, stderr = invoke("history", "-1001234567890", "-a", "alice")
+
+    assert exit_code == 3
+    assert json.loads(stderr)["error"] == "session_foreign"
+
+
+def test_skill_install_copies_the_bundled_skill(tmp_path):
+    exit_code, stdout, _ = invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
+
+    installed = tmp_path / "skills" / "agentg" / "SKILL.md"
+    assert exit_code == 0
+    assert json.loads(stdout) == {"installed": str(installed.parent)}
+    assert installed.read_text().startswith("---\nname: agentg\n")
+
+
+def test_run_reports_a_malformed_scenario(tmp_path):
+    source = tmp_path / "scenario.json"
+    source.write_text("{not json")
+
+    exit_code, _, stderr = invoke("run", str(source))
+
+    assert exit_code == 1
+    assert json.loads(stderr)["error"] == "invalid_scenario"
+
+
+def test_unreadable_scenario_file_is_reported_as_json():
+    exit_code, stdout, stderr = invoke("run", "missing.json")
+
+    assert exit_code == 1
+    assert stdout == ""
+    assert json.loads(stderr)["error"] == "invalid_scenario"
+
+
+def test_no_wait_refuses_an_expectation_it_could_not_check():
+    exit_code, _, stderr = invoke("send", "@bot", "hi", "--no-wait", "--expect", "menu")
+
+    assert exit_code == 2
+    assert "--no-wait does not take --expect" in stderr
+
+
+class LogOutClient:
+    def __init__(self, confirmed: bool):
+        self.confirmed = confirmed
+
+    async def is_user_authorized(self):
+        return True
+
+    async def log_out(self):
+        return self.confirmed
+
+
+def remove_with_log_out(monkeypatch, confirmed: bool):
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        assert options["take_lock"] is False
+        yield LogOutClient(confirmed)
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    account = Account("alice")
+    accounts.record_user(account, types.User(id=1), "main")
+    accounts.sessions_dir().mkdir(parents=True)
+    account.session_file.write_text("session")
+    accounts.bind_session(account)
+    return account, invoke("account", "remove", "alice")
+
+
+def test_failed_log_out_keeps_the_session_for_a_retry(monkeypatch):
+    account, (exit_code, _, stderr) = remove_with_log_out(monkeypatch, confirmed=False)
+
+    assert exit_code == 1
+    assert json.loads(stderr)["error"] == "logout_failed"
+    assert account.session_file.exists()
+    assert accounts.list_accounts()[0]["name"] == "alice"
+
+
+def test_confirmed_log_out_removes_the_account_but_keeps_its_lock_file(monkeypatch):
+    account, (exit_code, stdout, _) = remove_with_log_out(monkeypatch, confirmed=True)
+
+    assert exit_code == 0
+    assert json.loads(stdout) == {"removed": "alice", "logged_out": True}
+    assert not account.session_file.exists()
+    assert account.lock_file.exists()
+    assert accounts.list_accounts() == []
+
+
+def test_leave_refuses_an_expectation_without_a_chat_to_watch():
+    exit_code, _, stderr = invoke("leave", "@club", "--expect", "Bye")
+
+    assert exit_code == 2
+    assert "--watch" in stderr
+
+
+def test_no_wait_refuses_a_chat_to_watch():
+    exit_code, _, stderr = invoke("send", "-100123", "/play", "--no-wait", "--watch", "@bot")
+
+    assert exit_code == 2
+    assert "--no-wait does not take" in stderr
+
+
+def test_send_needs_exactly_one_message():
+    nothing = invoke("send", "@bot")
+    caption_on_dice = invoke("send", "@bot", "roll", "--dice", "🎲")
+    option_without_poll = invoke("send", "@bot", "--option", "Yes")
+
+    assert nothing[0] == caption_on_dice[0] == option_without_poll[0] == 2
+    assert "nothing to send" in nothing[2]
+    assert "takes no text" in caption_on_dice[2]
+    assert "--option and --quiz go with --poll" in option_without_poll[2]
+
+
+def test_wait_durations_must_be_positive_finite_seconds():
+    for option, value in [("--timeout", "nan"), ("--timeout", "inf"), ("--timeout", "0"), ("--settle", "-1")]:
+        exit_code, _, stderr = invoke("send", "@bot", "/start", "--expect-silence", option, value)
+
+        assert exit_code == 2
+        assert f"Invalid value for '{option}'" in stderr
+
+
+def test_repeated_file_options_make_an_album_and_a_single_one_a_file(tmp_path, monkeypatch):
+    sent = []
+
+    async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
+        sent.append(message)
+        return {"sent": {"id": 1}}
+
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        yield ScenarioClient()
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(cli_module, "send_message", send_message)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+    first, second = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    first.write_bytes(b"jpeg")
+    second.write_bytes(b"jpeg")
+
+    album = invoke("send", "@bot", "trip", "--file", str(first), "--file", str(second), "--no-wait")
+    single = invoke("send", "@bot", "--file", str(first), "--no-wait")
+    voice_album = invoke("send", "@bot", "--file", str(first), "--file", str(second), "--kind", "voice")
+
+    assert album[0] == single[0] == 0
+    assert sent == [{"text": "trip", "file": [str(first), str(second)]}, {"file": str(first)}]
+    assert voice_album[0] == 2
+    assert "cannot go in an album" in voice_album[2]
+
+
+def test_an_empty_expectation_is_refused_instead_of_matching_anything():
+    text = invoke("send", "@bot", "/start", "--expect", "")
+    button = invoke("wait", "@bot", "--after", "1", "--expect-button", "")
+
+    assert text[0] == button[0] == 2
+    assert "need a text to look for" in text[2]
+    assert "need a text to look for" in button[2]
+
+
+def test_silence_does_not_go_with_an_expected_text():
+    exit_code, _, stderr = invoke("send", "@bot", "/admin", "--expect-silence", "--expect", "Denied")
+
+    assert exit_code == 2
+    assert "--expect-silence does not go with" in stderr
+
+
+class ScenarioClient:
+    async def get_input_entity(self, peer):
+        return types.InputPeerUser(user_id=500, access_hash=0)
+
+    async def get_peer_id(self, peer):
+        return utils.get_peer_id(peer)
+
+    async def send_message(self, *args, **kwargs):
+        raise AssertionError("the test patches the send action")
+
+
+class RecordingClient(ScenarioClient):
+    def __init__(self):
+        self.peers = []
+
+    async def get_input_entity(self, peer):
+        self.peers.append(peer)
+        return await super().get_input_entity(peer)
+
+
+def sending_through(monkeypatch, client, outcome: dict) -> list[dict]:
+    sent = []
+
+    async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
+        sent.append(message)
+        return outcome
+
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        yield client
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(cli_module, "send_message", send_message)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+    return sent
+
+
+def test_an_unknown_flag_is_refused_instead_of_being_sent_as_the_text(monkeypatch):
+    sent = sending_through(monkeypatch, ScenarioClient(), {"sent": {"id": 1}})
+
+    misspelled = invoke("send", "@bot", "--expect-silense")
+    after_a_file = invoke("send", "@bot", "--file", "README.md", "--spoiler")
+    short = invoke("history", "@bot", "-x")
+
+    assert misspelled[0] == after_a_file[0] == short[0] == 2
+    assert "No such option '--expect-silense'" in misspelled[2]
+    assert "No such option '--spoiler'" in after_a_file[2]
+    assert "No such option '-x'" in short[2]
+    assert sent == []
+
+
+def test_negative_numbers_stay_values_and_a_text_after_double_dash_may_start_with_a_dash(monkeypatch):
+    client = RecordingClient()
+    sent = sending_through(monkeypatch, client, {"sent": {"id": 1}})
+
+    located = invoke("send", "-100123", "--location", "-33.8", "-151.2", "--no-wait")
+    attached = invoke("send", "@bot", "--location=55.75", "-37.62", "--no-wait")
+    negative_text = invoke("send", "@bot", "-1.5", "--no-wait")
+    dashed = invoke("send", "@bot", "--no-wait", "--", "-1 point")
+
+    assert located[0] == attached[0] == negative_text[0] == dashed[0] == 0
+    assert client.peers == [-100123, "@bot", "@bot", "@bot"]
+    assert sent == [
+        {"location": [-33.8, -151.2]},
+        {"location": [55.75, -37.62]},
+        {"text": "-1.5"},
+        {"text": "-1 point"},
+    ]
+
+
+@pytest.mark.parametrize(("status", "expected_code"), [("no_reaction", 4), ("expectation_failed", 7)])
+def test_a_failed_outcome_goes_to_stdout_with_its_exit_code(monkeypatch, status, expected_code):
+    outcome = {"sent": {"id": 1}, "status": status, "changes": [], "last_id": 1}
+    sending_through(monkeypatch, ScenarioClient(), outcome)
+
+    exit_code, stdout, stderr = invoke("send", "@bot", "/start", "--expect", "Main menu")
+
+    assert exit_code == expected_code
+    assert json.loads(stdout) == outcome
+    assert stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("failing", "status", "expected_code"), [("/quiet", "no_reaction", 4), ("/flood", "flood_wait", 5)]
+)
+def test_run_exits_with_the_code_of_the_step_that_failed(
+    tmp_path, monkeypatch, failing, status, expected_code
+):
+    async def send_message(client, peer, message, waiting, watch=None):
+        if message["text"] == "/flood":
+            raise errors.FloodWaitError(request=None, capture=30)
+        return {"status": "no_reaction" if message["text"] == "/quiet" else "ok", "changes": [], "last_id": 1}
+
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        yield ScenarioClient()
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+    source = tmp_path / "scenario.json"
+    source.write_text(
+        json.dumps({"peer": "@bot", "steps": [{"send": "/ok"}, {"send": failing}, {"send": "/ok"}]})
+    )
+
+    exit_code, stdout, _ = invoke("run", str(source))
+
+    assert exit_code == expected_code
+    assert [step["status"] for step in json.loads(stdout)["steps"]] == ["ok", status]
+
+
+def test_run_opens_each_account_of_the_scenario_once_in_name_order(tmp_path, monkeypatch):
+    opened = []
+
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        opened.append(account.name)
+        yield ScenarioClient()
+
+    async def send_message(client, peer, message, waiting, watch=None):
+        return {"status": "ok", "changes": [], "last_id": 1}
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    for name in ("alice", "bob", "carol"):
+        accounts.record_user(Account(name), types.User(id=len(name)), "main")
+    source = tmp_path / "scenario.json"
+    source.write_text(
+        json.dumps({"peer": "@bot", "steps": [{"send": "/a", "as": "carol"}, {"send": "/b", "as": "bob"}]})
+    )
+
+    exit_code, stdout, _ = invoke("run", str(source))
+
+    assert exit_code == 0
+    assert opened == ["bob", "carol"]
+    assert [step["do"]["as"] for step in json.loads(stdout)["steps"]] == ["carol", "bob"]
+
+
+class FiftyMessages:
+    async def get_input_entity(self, peer):
+        return types.InputPeerUser(user_id=500, access_hash=0)
+
+    async def get_messages(self, entity, *, limit, offset_id=0, min_id=0, max_id=0, reverse=False):
+        ids = [
+            message_id
+            for message_id in range(1, 51)
+            if message_id > min_id
+            and (not max_id or message_id < max_id)
+            and (reverse or not offset_id or message_id < offset_id)
+        ]
+        ordered = ids if reverse else list(reversed(ids))
+        return [make_message(message_id, f"m{message_id}") for message_id in ordered[:limit]]
+
+
+def history_page(monkeypatch, *options: str) -> tuple[list[int], bool]:
+    @asynccontextmanager
+    async def fake_open_client(account, **settings):
+        yield FiftyMessages()
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+    exit_code, stdout, _ = invoke("history", "@bot", *options)
+    assert exit_code == 0
+    page = json.loads(stdout)
+    return [message["id"] for message in page["messages"]], page["more"]
+
+
+def test_history_pages_back_with_before_and_forward_with_after(monkeypatch):
+    newest = history_page(monkeypatch)
+    previous = history_page(monkeypatch, "--before", "31")
+    first = history_page(monkeypatch, "--before", "11")
+    forward = history_page(monkeypatch, "--after", "0")
+    last = history_page(monkeypatch, "--after", "40")
+    between = history_page(monkeypatch, "--after", "10", "--before", "15")
+
+    assert newest == (list(range(31, 51)), True)
+    assert previous == (list(range(11, 31)), True)
+    assert first == (list(range(1, 11)), False)
+    assert forward == (list(range(1, 21)), True)
+    assert last == (list(range(41, 51)), False)
+    assert between == ([11, 12, 13, 14], False)
