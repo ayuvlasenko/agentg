@@ -9,6 +9,7 @@ from agentg.content import TELEGRAM_INT_MAX, is_count, is_text
 from agentg.downloads import DOWNLOAD_TIMEOUT
 from agentg.errors import AgentgError
 from agentg.reaction import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
+from agentg.watch import CLOSING_LOOK_SECONDS
 
 SENDING = ("send", "click", "inline", "edit", "forward")
 REACTION_KEYS = {"expect", "expect_button", "expect_silence", "timeout", "settle"}
@@ -105,7 +106,7 @@ def _step_seconds(scenario: dict, step: dict) -> float:
         return step["pause"]
     if "download" in step:
         return download_timeout(step)
-    return waiting_for(scenario, step).timeout
+    return waiting_for(scenario, step).timeout + CLOSING_LOOK_SECONDS
 
 
 def _without_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:

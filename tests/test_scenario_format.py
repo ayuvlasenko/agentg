@@ -3,6 +3,7 @@ import pytest
 from agentg import scenario_format
 from agentg.errors import AgentgError
 from agentg.scenario_format import load_scenario
+from agentg.watch import CLOSING_LOOK_SECONDS
 from tests.test_scenario import write_scenario
 
 
@@ -22,16 +23,16 @@ def test_malformed_scenarios_are_rejected_before_connecting(tmp_path, data):
     assert error.value.code == "invalid_scenario"
 
 
-def test_hold_time_covers_every_step():
+def test_hold_time_covers_every_step_with_its_last_read():
     loaded = {"peer": "@bot", "timeout": 10, "steps": [{"send": "/a"}, {"wait": True, "timeout": 30}]}
 
-    assert scenario_format.hold_seconds(loaded) == 40
+    assert scenario_format.hold_seconds(loaded) == 10 + 30 + 2 * CLOSING_LOOK_SECONDS
 
 
 def test_hold_time_covers_a_pause():
     loaded = {"peer": "@bot", "timeout": 10, "steps": [{"send": "/a"}, {"pause": 2.5}]}
 
-    assert scenario_format.hold_seconds(loaded) == 12.5
+    assert scenario_format.hold_seconds(loaded) == 10 + CLOSING_LOOK_SECONDS + 2.5
 
 
 def test_pause_needs_no_account():

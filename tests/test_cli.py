@@ -17,6 +17,7 @@ from agentg.accounts import Account
 from agentg.cli import action_commands, cli, running
 from agentg.errors import AgentgError
 from agentg.session import LoginSession
+from agentg.watch import CLOSING_LOOK_SECONDS
 from tests.conftest import AnswersByName, make_message, read_until
 
 
@@ -587,7 +588,7 @@ def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkey
     exit_code, _, _ = invoke("run", str(source))
 
     assert exit_code == 0
-    assert [round(deadline, -1) for deadline in deadlines] == [150]
+    assert [round(deadline) for deadline in deadlines] == [150 + 2 * CLOSING_LOOK_SECONDS]
 
 
 def test_run_waits_for_the_lock_of_every_account_it_acts_as(tmp_path, monkeypatch):
