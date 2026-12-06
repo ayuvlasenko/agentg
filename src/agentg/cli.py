@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import json
 import math
 import os
@@ -7,6 +8,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from pathlib import Path
 
 import click
@@ -192,6 +194,43 @@ def start_parameter(context: click.Context, parameter: click.Parameter, value: s
     return value
 
 
+@dataclass(frozen=True)
+class ReactionFlags:
+    timeout: float
+    settle: float
+    expect: str | None
+    expect_button: str | None
+    expect_silence: bool
+    watch: str | None = None
+
+    @property
+    def expects(self) -> bool:
+        return self.expect is not None or self.expect_button is not None or self.expect_silence
+
+    @property
+    def asks_for_a_reaction(self) -> bool:
+        return self.watch is not None or self.expects
+
+    def waiting(self) -> Waiting:
+        if self.expect_silence and (self.expect is not None or self.expect_button is not None):
+            raise click.UsageError("--expect-silence does not go with --expect or --expect-button.")
+        if self.expect == "" or self.expect_button == "":
+            raise click.UsageError("--expect and --expect-button need a text to look for.")
+        return Waiting(self.timeout, self.settle, self.expect, self.expect_button, self.expect_silence)
+
+    def waiting_unless(self, no_wait: bool) -> Waiting | None:
+        if not no_wait:
+            return self.waiting()
+        if self.asks_for_a_reaction:
+            raise click.UsageError(
+                "--no-wait does not take --expect, --expect-button, --expect-silence or --watch."
+            )
+        return None
+
+    def waiting_on_request(self) -> Waiting | None:
+        return self.waiting() if self.asks_for_a_reaction else None
+
+
 def wait_options(command: Callable) -> Callable:
     expect = click.option(
         "--expect",
@@ -226,7 +265,7 @@ def wait_options(command: Callable) -> Callable:
         help="Maximum seconds to wait. A last read of the chat follows it and takes up to "
         f"{CLOSING_LOOK_SECONDS:g} more when Telegram is slow.",
     )
-    return timeout(settle(expect(expect_button(expect_silence(command)))))
+    return timeout(settle(expect(expect_button(expect_silence(_given_as_reaction_flags(command))))))
 
 
 watch_option = click.option(
@@ -240,8 +279,17 @@ def reaction_options(command: Callable) -> Callable:
     return watch_option(wait_options(command))
 
 
+def _given_as_reaction_flags(command: Callable) -> Callable:
+    @functools.wraps(command)
+    def with_flags(*args, timeout, settle, expect, expect_button, expect_silence, watch=None, **kwargs):
+        flags = ReactionFlags(timeout, settle, expect, expect_button, expect_silence, watch)
+        return command(*args, reaction=flags, **kwargs)
+
+    return with_flags
+
+
 NO_WAIT_ALONE = " Does not go with --watch or an expectation."
-ON_REQUEST = (
+ON_REQUEST_HELP = (
     " It returns at once unless --watch, --expect, --expect-button or --expect-silence asks it to "
     "collect the reaction, the same way send does."
 )
@@ -259,7 +307,7 @@ def fail(payload: dict, exit_code: int) -> None:
     sys.exit(exit_code)
 
 
-def handle(action: Callable[[], dict]) -> None:
+def respond(action: Callable[[], dict]) -> None:
     log.reveal()
     try:
         payload = action()
@@ -271,12 +319,20 @@ def handle(action: Callable[[], dict]) -> None:
     emit(payload)
 
 
-def with_client(account: Account, work: Callable[[TelegramClient], Awaitable[dict]], **options) -> dict:
+def run_with_client(
+    account_name: str | None,
+    work: Callable[[TelegramClient], Awaitable[dict]],
+    *,
+    waiting: Waiting | None = None,
+    hold_seconds: float = 0,
+) -> None:
     async def session() -> dict:
-        async with open_client(account, **options) as client:
+        account = accounts.resolve_account(account_name)
+        hold = hold_seconds if waiting is None else waiting.timeout
+        async with open_client(account, hold_seconds=hold, receive_updates=waiting is not None) as client:
             return await work(client)
 
-    return asyncio.run(session())
+    respond(lambda: asyncio.run(session()))
 
 
 async def with_clients(
@@ -295,68 +351,6 @@ async def with_clients(
                 for account in involved
             }
             return await work(clients)
-
-
-def run(
-    account_name: str | None,
-    work: Callable[[TelegramClient], Awaitable[dict]],
-    *,
-    hold_seconds: float = 0,
-    receive_updates: bool = False,
-) -> None:
-    def action() -> dict:
-        account = accounts.resolve_account(account_name)
-        return with_client(account, work, hold_seconds=hold_seconds, receive_updates=receive_updates)
-
-    handle(action)
-
-
-def waiting_for(
-    no_wait: bool,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
-    watch: str | None = None,
-) -> Waiting | None:
-    if not no_wait:
-        return checked_waiting(timeout, settle, expect, expect_button, expect_silence)
-    if expect is not None or expect_button is not None or expect_silence or watch is not None:
-        raise click.UsageError(
-            "--no-wait does not take --expect, --expect-button, --expect-silence or --watch."
-        )
-    return None
-
-
-def waiting_on_request(
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
-) -> Waiting | None:
-    if watch is None and expect is None and expect_button is None and not expect_silence:
-        return None
-    return checked_waiting(timeout, settle, expect, expect_button, expect_silence)
-
-
-def checked_waiting(
-    timeout: float, settle: float, expect: str | None, expect_button: str | None, expect_silence: bool
-) -> Waiting:
-    if expect_silence and (expect is not None or expect_button is not None):
-        raise click.UsageError("--expect-silence does not go with --expect or --expect-button.")
-    if expect == "" or expect_button == "":
-        raise click.UsageError("--expect and --expect-button need a text to look for.")
-    return Waiting(timeout, settle, expect, expect_button, expect_silence)
-
-
-def run_waiting(
-    account_name: str | None, work: Callable[[TelegramClient], Awaitable[dict]], waiting: Waiting | None
-) -> None:
-    hold_seconds = 0 if waiting is None else waiting.timeout
-    run(account_name, work, hold_seconds=hold_seconds, receive_updates=waiting is not None)
 
 
 def message_content(
@@ -435,14 +429,14 @@ def app_add(name: str, api_id: int | None, api_hash: str | None) -> None:
             ask("api_hash", hide_input=True) if api_hash is None else api_hash,
         )
 
-    handle(action)
+    respond(action)
 
 
 @app.command(
     name="list", help="List the apps with their api_id and the accounts that use each, without the api_hash."
 )
 def app_list() -> None:
-    handle(lambda: {"apps": apps.list_apps()})
+    respond(lambda: {"apps": apps.list_apps()})
 
 
 @app.command(
@@ -455,7 +449,7 @@ def app_default(name: str) -> None:
         apps.set_default_app(name)
         return {"default_app": name}
 
-    handle(action)
+    respond(action)
 
 
 @app.command(name="remove", help="Forget an app. Refused while an account uses it.")
@@ -465,7 +459,7 @@ def app_remove(name: str) -> None:
         apps.remove_app(name)
         return {"removed": name}
 
-    handle(action)
+    respond(action)
 
 
 @cli.command(
@@ -510,7 +504,7 @@ def login(
         accounts.login_app(account, requested_app)
         return asyncio.run(log_in(account, requested_app, phone=phone, code=code, password=password, qr=qr))
 
-    handle(action)
+    respond(action)
 
 
 @cli.group(help="Manage logged-in accounts.")
@@ -528,7 +522,7 @@ def account_list() -> None:
         outdated = skills.outdated()
         return {"accounts": accounts.list_accounts()} | ({"skill_outdated": outdated} if outdated else {})
 
-    handle(action)
+    respond(action)
 
 
 @account.command(name="default", help="Make an account the default one.")
@@ -538,7 +532,7 @@ def account_default(name: str) -> None:
         accounts.set_default(name)
         return {"default_account": name}
 
-    handle(action)
+    respond(action)
 
 
 @account.command(
@@ -552,7 +546,7 @@ def account_remove(name: str) -> None:
         logged_out = asyncio.run(remove_account(accounts.resolve_account(name)))
         return {"removed": name, "logged_out": logged_out}
 
-    handle(action)
+    respond(action)
 
 
 @cli.command(help="Show the Telegram user of the account.")
@@ -561,7 +555,7 @@ def whoami(account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
         return {"user": serialize_entity(await client.get_me())}
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.command(
@@ -617,28 +611,23 @@ def send(
     reply_to: int | None,
     topic: int | None,
     no_wait: bool,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
     if reply_to is not None and topic is not None:
         raise click.UsageError("--topic does not go with --reply-to: a reply lands where its message is.")
     message = message_content(text, file_paths, kind, location, contact, dice, poll, options, quiz)
-    waiting = waiting_for(no_wait, timeout, settle, expect, expect_button, expect_silence, watch)
+    waiting = reaction.waiting_unless(no_wait)
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve_if_given(client, watch)
+        watched = await resolve_if_given(client, reaction.watch)
         payload = await send_message(
             client, entity, message, waiting, reply_to=reply_to or topic, watch=watched
         )
         return checked(payload)
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -663,25 +652,15 @@ def inline(
     pick: int | None,
     after: str | None,
     no_wait: bool,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    asks_reaction = expect is not None or expect_button is not None or expect_silence or watch is not None
-    if pick is None and (no_wait or asks_reaction):
+    if pick is None and (no_wait or reaction.asks_for_a_reaction):
         raise click.UsageError(
             "--no-wait, --watch, --expect, --expect-button and --expect-silence go with --pick."
         )
     sending = pick is not None
-    waiting = (
-        waiting_for(no_wait, timeout, settle, expect, expect_button, expect_silence, watch)
-        if sending
-        else None
-    )
+    waiting = reaction.waiting_unless(no_wait) if sending else None
 
     async def work(client: TelegramClient) -> dict:
         chat, inline_bot = await resolve_peer(client, peer), await resolve_peer(client, bot)
@@ -695,11 +674,11 @@ def inline(
             pick,
             waiting,
             offset=after,
-            watch=await resolve_if_given(client, watch),
+            watch=await resolve_if_given(client, reaction.watch),
         )
         return checked(payload)
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -725,24 +704,19 @@ def vote(
     options: tuple[int, ...],
     retract: bool,
     no_wait: bool,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
     if retract == bool(options):
         raise click.UsageError("Pass --option for each answer, or --retract alone.")
-    waiting = waiting_for(no_wait, timeout, settle, expect, expect_button, expect_silence, watch)
+    waiting = reaction.waiting_unless(no_wait)
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve_if_given(client, watch)
+        watched = await resolve_if_given(client, reaction.watch)
         return checked(await messages.vote(client, entity, message_id, options, waiting, watched))
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -764,24 +738,19 @@ def react(
     emoji: str | None,
     remove: bool,
     no_wait: bool,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
     if remove == bool(emoji):
         raise click.UsageError("Pass --emoji with the reaction, or --remove alone.")
-    waiting = waiting_for(no_wait, timeout, settle, expect, expect_button, expect_silence, watch)
+    waiting = reaction.waiting_unless(no_wait)
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve_if_given(client, watch)
+        watched = await resolve_if_given(client, reaction.watch)
         return checked(await messages.react(client, entity, message_id, emoji, waiting, watched))
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -801,24 +770,19 @@ def edit(
     message_id: int,
     text: str,
     no_wait: bool,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
     if text == "":
         raise click.UsageError("The new text is empty.")
-    waiting = waiting_for(no_wait, timeout, settle, expect, expect_button, expect_silence, watch)
+    waiting = reaction.waiting_unless(no_wait)
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve_if_given(client, watch)
+        watched = await resolve_if_given(client, reaction.watch)
         return checked(await messages.edit_message(client, entity, message_id, text, waiting, watched))
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -839,22 +803,17 @@ def forward(
     source: str,
     message_ids: tuple[int, ...],
     no_wait: bool,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_for(no_wait, timeout, settle, expect, expect_button, expect_silence, watch)
+    waiting = reaction.waiting_unless(no_wait)
 
     async def work(client: TelegramClient) -> dict:
         entity, origin = await resolve_peer(client, peer), await resolve_peer(client, source)
-        watched = await resolve_if_given(client, watch)
+        watched = await resolve_if_given(client, reaction.watch)
         return checked(await messages.forward(client, entity, origin, message_ids, waiting, watched))
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -874,7 +833,7 @@ def delete(peer: str, message_ids: tuple[int, ...], account_name: str | None) ->
     async def work(client: TelegramClient) -> dict:
         return await messages.delete_messages(client, await resolve_peer(client, peer), message_ids)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.command(
@@ -895,20 +854,16 @@ def delete(peer: str, message_ids: tuple[int, ...], account_name: str | None) ->
 def wait(
     peer: str,
     after: int,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = checked_waiting(timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting()
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
         return checked(await wait_for(client, entity, after, waiting))
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -959,17 +914,12 @@ def click_button(
     choices: tuple[str, ...],
     web_data: str | None,
     no_wait: bool,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
     if sum(selector is not None for selector in (text, pos, data)) != 1:
         raise click.UsageError("Pass exactly one of --text, --pos, --data.")
-    waiting = waiting_for(no_wait, timeout, settle, expect, expect_button, expect_silence, watch)
+    waiting = reaction.waiting_unless(no_wait)
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
@@ -979,19 +929,20 @@ def click_button(
             chosen=tuple([await resolve_peer(client, choice) for choice in choices]),
             web_data=web_data,
         )
-        watched = await resolve_if_given(client, watch)
+        watched = await resolve_if_given(client, reaction.watch)
         selector = ButtonSelector(text=text, position=pos, data=data)
         payload = await press_button(client, entity, message_id, selector, waiting, watched, requested)
         return checked(payload)
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
     help="Join a public group or channel by its username, t.me link or id, or a private one by its "
     'invite link (t.me/+...). The output names the chat with its id under "chat". When the chat '
     'approves new members, Telegram sends a join request instead and "membership" is "requested". '
-    "The reaction is collected in the joined chat, or in --watch, which a join request needs." + ON_REQUEST,
+    "The reaction is collected in the joined chat, or in --watch, which a join request needs."
+    + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -999,27 +950,22 @@ def click_button(
 @account_option
 def join(
     chat: str,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         return checked(
-            await membership.join_chat(client, chat, waiting, await resolve_if_given(client, watch))
+            await membership.join_chat(client, chat, waiting, await resolve_if_given(client, reaction.watch))
         )
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
     help="Leave a group or channel. The account may lose sight of the chat, so a reaction is collected "
-    "only in the chat given by --watch, such as the bot's private chat." + ON_REQUEST,
+    "only in the chat given by --watch, such as the bot's private chat." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -1027,25 +973,22 @@ def join(
 @account_option
 def leave(
     chat: str,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    if watch is None and (expect is not None or expect_button is not None or expect_silence):
+    if reaction.watch is None and reaction.expects:
         raise click.UsageError("leave collects a reaction only in the chat given by --watch.")
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, chat)
         return checked(
-            await membership.leave_chat(client, entity, waiting, await resolve_if_given(client, watch))
+            await membership.leave_chat(
+                client, entity, waiting, await resolve_if_given(client, reaction.watch)
+            )
         )
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -1060,14 +1003,14 @@ def block_peer(peer: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
         return await membership.block(client, await resolve_peer(client, peer))
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.command(
     name="unblock",
     help="Unblock a bot or user. The bot gets a my_chat_member update with the status member. The "
     "Telegram app's Restart button sends /start after that; do it with send. The reaction is "
-    "collected in the private chat with the bot, or in --watch." + ON_REQUEST,
+    "collected in the private chat with the bot, or in --watch." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("peer")
@@ -1075,23 +1018,18 @@ def block_peer(peer: str, account_name: str | None) -> None:
 @account_option
 def unblock_peer(
     peer: str,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
         return checked(
-            await membership.unblock(client, entity, waiting, await resolve_if_given(client, watch))
+            await membership.unblock(client, entity, waiting, await resolve_if_given(client, reaction.watch))
         )
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -1099,7 +1037,7 @@ def unblock_peer(
     help="Add a bot or user to a group; the account must be allowed to add members. --start PARAM "
     "then starts the bot in the group with that parameter, as a t.me/<bot>?startgroup=PARAM link "
     "does. A channel takes a bot only as an admin: use promote. The reaction is collected in the "
-    "group, or in --watch." + ON_REQUEST,
+    "group, or in --watch." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -1116,30 +1054,25 @@ def add_member(
     chat: str,
     user: str,
     start: str | None,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         payload = await membership.add_member(
-            client, group, member, waiting, await resolve_if_given(client, watch), start=start
+            client, group, member, waiting, await resolve_if_given(client, reaction.watch), start=start
         )
         return checked(payload)
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
     name="remove-member",
     help="Remove a bot or user from a basic group. Telegram has this only there: in a supergroup or a "
-    "channel use ban. The reaction is collected in the group, or in --watch." + ON_REQUEST,
+    "channel use ban. The reaction is collected in the group, or in --watch." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -1149,32 +1082,27 @@ def add_member(
 def remove_member(
     chat: str,
     user: str,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         return checked(
             await membership.remove_member(
-                client, group, member, waiting, await resolve_if_given(client, watch)
+                client, group, member, waiting, await resolve_if_given(client, reaction.watch)
             )
         )
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
     name="ban",
     help="Ban a bot or user in a supergroup or a channel: they are out of the chat and cannot come back on "
     "their own until unbanned; add-member brings them back too. A basic group has no bans: use "
-    "remove-member. The reaction is collected in the chat, or in --watch." + ON_REQUEST,
+    "remove-member. The reaction is collected in the chat, or in --watch." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -1184,30 +1112,27 @@ def remove_member(
 def ban(
     chat: str,
     user: str,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         return checked(
-            await membership.ban(client, group, member, waiting, await resolve_if_given(client, watch))
+            await membership.ban(
+                client, group, member, waiting, await resolve_if_given(client, reaction.watch)
+            )
         )
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
     name="unban",
     help="Lift the ban of a bot or user in a supergroup or a channel, and any restrictions they had. They "
     "do not come back by this: they can join again or be added. The reaction is collected in the chat, "
-    "or in --watch." + ON_REQUEST,
+    "or in --watch." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -1217,23 +1142,20 @@ def ban(
 def unban(
     chat: str,
     user: str,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         return checked(
-            await membership.unban(client, group, member, waiting, await resolve_if_given(client, watch))
+            await membership.unban(
+                client, group, member, waiting, await resolve_if_given(client, reaction.watch)
+            )
         )
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -1241,7 +1163,7 @@ def unban(
     "can_. Without --right it grants change_info, delete_messages, restrict_members, invite_users, "
     "pin_messages, manage_video_chats and manage_chat in a group; in a channel post_messages and "
     "edit_messages replace restrict_members and pin_messages. A basic group has no separate rights. "
-    "The reaction is collected in the group, or in --watch." + ON_REQUEST,
+    "The reaction is collected in the group, or in --watch." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -1261,15 +1183,10 @@ def promote(
     user: str,
     rights: tuple[str, ...],
     rank: str | None,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
@@ -1278,18 +1195,18 @@ def promote(
             group,
             member,
             waiting,
-            await resolve_if_given(client, watch),
+            await resolve_if_given(client, reaction.watch),
             rights=list(rights),
             rank=rank,
         )
         return checked(payload)
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
     help="Take the admin rights of a bot or user away. The reaction is collected in the group, or in "
-    "--watch." + ON_REQUEST,
+    "--watch." + ON_REQUEST_HELP,
     cls=PeerCommand,
 )
 @click.argument("chat")
@@ -1299,23 +1216,20 @@ def promote(
 def demote(
     chat: str,
     user: str,
-    watch: str | None,
-    timeout: float,
-    settle: float,
-    expect: str | None,
-    expect_button: str | None,
-    expect_silence: bool,
+    reaction: ReactionFlags,
     account_name: str | None,
 ) -> None:
-    waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
+    waiting = reaction.waiting_on_request()
 
     async def work(client: TelegramClient) -> dict:
         group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         return checked(
-            await membership.demote(client, group, member, waiting, await resolve_if_given(client, watch))
+            await membership.demote(
+                client, group, member, waiting, await resolve_if_given(client, reaction.watch)
+            )
         )
 
-    run_waiting(account_name, work, waiting)
+    run_with_client(account_name, work, waiting=waiting)
 
 
 @cli.command(
@@ -1346,7 +1260,7 @@ def run_scenario(source: str, account_name: str | None) -> None:
             raise OutcomeFailed(payload, failed.get("exit_code") or STATUS_EXIT_CODES[failed["status"]])
         return payload
 
-    handle(action)
+    respond(action)
 
 
 def cursor_option(ctx: click.Context, param: click.Parameter, value: str | None):
@@ -1371,7 +1285,7 @@ def chats(limit: int, after: Position | None, query: str | None, account_name: s
     async def work(client: TelegramClient) -> dict:
         return await dialog_page(client, limit, after or Position(None, 0), query)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.command(
@@ -1424,7 +1338,7 @@ def chat_members(
             return {"member": await members.member_status(client, group, await resolve_peer(client, user))}
         return await members.list_members(client, group, member_filter, query, limit, after)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.command(
@@ -1456,7 +1370,7 @@ def history(
         entity, author = await resolve_peer(client, peer), await resolve_if_given(client, sender)
         return await messages.history_page(client, entity, limit, after, before, query, author)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.command(
@@ -1487,7 +1401,7 @@ def download(
         path = await save_file(client, message, out, timeout)
         return {"message_id": message.id, "path": str(path), "media": serialize_media(message)}
 
-    run(account_name, work, hold_seconds=timeout)
+    run_with_client(account_name, work, hold_seconds=timeout)
 
 
 @cli.command(
@@ -1502,7 +1416,7 @@ def bot_info(peer: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
         return await bots.bot_info(client, await resolve_user(client, peer))
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.command(
@@ -1531,7 +1445,7 @@ def mini_app(bot: str, app_name: str | None, menu: bool, start: str | None, acco
             return await miniapps.named_app(client, entity, app_name, start)
         return await miniapps.main_app(client, entity, start)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @cli.group(
@@ -1561,7 +1475,7 @@ def chat_create(
         users = [await resolve_peer(client, member) for member in members]
         return await sandbox.create_chat(client, title, kind, users, forum)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @chat.command(
@@ -1576,7 +1490,7 @@ def chat_delete(chat_peer: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
         return await sandbox.delete_chat(client, await resolve_peer(client, chat_peer))
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @chat.command(
@@ -1592,7 +1506,7 @@ def chat_invite(chat_peer: str, request: bool, account_name: str | None) -> None
     async def work(client: TelegramClient) -> dict:
         return await sandbox.invite_link(client, await resolve_peer(client, chat_peer), request)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @chat.command(
@@ -1608,7 +1522,7 @@ def chat_topic(chat_peer: str, title: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
         return await sandbox.create_topic(client, await resolve_peer(client, chat_peer), title)
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 @chat.command(
@@ -1623,7 +1537,7 @@ def chat_topics(chat_peer: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
         return await sandbox.list_topics(client, await resolve_peer(client, chat_peer))
 
-    run(account_name, work)
+    run_with_client(account_name, work)
 
 
 skills_dir_option = click.option(
@@ -1649,7 +1563,7 @@ def skill() -> None:
 )
 @skills_dir_option
 def skill_install(skills_dir: Path) -> None:
-    handle(lambda: skills.install(skills_dir))
+    respond(lambda: skills.install(skills_dir))
 
 
 @skill.command(
@@ -1660,7 +1574,7 @@ def skill_install(skills_dir: Path) -> None:
     "Run it after updating agentg, for example as the postinstall of agentg in mise.",
 )
 def skill_update() -> None:
-    handle(skills.update)
+    respond(skills.update)
 
 
 @skill.command(
@@ -1671,7 +1585,7 @@ def skill_update() -> None:
 )
 @skills_dir_option
 def skill_remove(skills_dir: Path) -> None:
-    handle(lambda: skills.remove(skills_dir))
+    respond(lambda: skills.remove(skills_dir))
 
 
 def main() -> None:
