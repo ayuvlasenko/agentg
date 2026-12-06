@@ -275,30 +275,43 @@ def _serialized(message: Message, previous: dict | None) -> dict:
     return current
 
 
+@dataclass
+class Held:
+    content: dict | None = None
+    in_this_chat: bool = False
+    before_the_action: bool = False
+    own: bool = False
+    told_of: bool = False
+    gone: bool = False
+
+
 class Collection:
     def __init__(self, snapshot: Snapshot, from_cursor: bool, certain_deletions: bool):
         self.snapshot = snapshot
         self.from_cursor = from_cursor
         self.certain_deletions = certain_deletions
-        self.known: dict[int, dict | None] = dict(snapshot.messages)
+        self.held = {
+            message_id: Held(content, in_this_chat=True, before_the_action=True)
+            for message_id, content in snapshot.messages.items()
+        }
         self.changes: dict[int, dict] = {}
         self.revisions: list[dict] = []
         self.read_through = snapshot.last_id
         self.caught_up = True
         self.cursor_read = not from_cursor
-        self._own: set[int] = set()
         self._touched: set[int] = set()
         self._early: list[Told] = []
         self._early_deletions: Deleted = {}
         self._refresh_from = 0
-        self._told_here: set[int] = set()
-        self._there_before: set[int] = set()
+        self._first_own: int | None = None
 
     def ordered(self) -> list[dict]:
         return [self.changes[key] for key in sorted(self.changes)]
 
     def last_id(self) -> int:
-        came_before = self._there_before & self._told_here
+        came_before = [
+            message_id for message_id, held in self.held.items() if held.before_the_action and held.told_of
+        ]
         read = self.read_through if self.from_cursor else max([self.snapshot.last_id, *came_before])
         if not self.read_to_the_end:
             return read
@@ -314,50 +327,104 @@ class Collection:
         return bool(self._touched)
 
     def remember_own(self, own: dict[int, dict]) -> None:
-        self.known |= own
-        self._own |= set(own)
+        for message_id, content in own.items():
+            held = self._of(message_id)
+            held.own = held.in_this_chat = True
+            if not held.gone:
+                held.content = content
+        first_so_far = [] if self._first_own is None else [self._first_own]
+        self._first_own = min([*own, *first_so_far], default=None)
 
     def forget_what_changed_before(
         self, messages: list[Told], deleted: Deleted, reacted: Iterable[Reacted] = ()
     ) -> None:
-        self._told_here |= {message.id for message, _ in messages}
+        for message, _ in messages:
+            told = self._of(message.id)
+            told.told_of = told.in_this_chat = True
         named = [message.id for message, _ in messages] + [message_id for message_id, *_ in reacted]
         for message_id in [*named, *deleted]:
             self._unsure_of(message_id)
 
-    def _unsure_of(self, message_id: int) -> None:
-        self.known.pop(message_id, None)
-        self._there_before.add(message_id)
-
     def notice(self, messages: list[Told], deleted: Deleted, reacted: Iterable[Reacted] = ()) -> bool:
         changed = False
         for message, pts in messages:
-            self._told_here.add(message.id)
-            arrived_before_ours = message.edit_date is None and self._below_ours(message.id)
-            counted = _counted_already(self.snapshot.standing, pts)
-            if counted and self._past_the_cursor(message.id):
-                continue
-            if arrived_before_ours or counted:
-                self._unsure_of(message.id)
-            elif not self.read_to_the_end and message.id > self.read_through:
-                self._early.append((message, pts))
-            elif self._told_after_the_snapshot(message, pts):
-                changed |= self._take(message, told=True)
+            changed |= self._told(message, pts)
         for message_id, reactions, without_own in reacted:
-            previous = self.known.get(message_id)
-            if previous is not None:
-                log.note("update", kind="reactions", id=message_id)
-                self._touched.add(message_id)
-                seen = _with_reactions(previous, reactions, previous if without_own else None)
-                changed |= self._record_reactions(previous, seen)
+            changed |= self._told_of_reactions(message_id, reactions, without_own)
         for message_id, pts in deleted.items():
-            if _counted_already(self.snapshot.standing, pts):
-                self._unsure_of(message_id)
-            elif not self.read_to_the_end and message_id > self.read_through:
-                self._early_deletions[message_id] = pts
-            elif self.certain_deletions or message_id in self.known or message_id in self._told_here:
-                changed |= self._gone(message_id)
+            changed |= self._told_of_a_deletion(message_id, pts)
         return changed
+
+    async def read(self, client: TelegramClient, peer, everything: bool) -> bool:
+        touched, self._touched = self._touched, set()
+        if everything and self.caught_up:
+            touched = touched | set(self._refresh_batch())
+        there = sorted(message_id for message_id in touched if not self._of(message_id).gone)
+
+        changed = await self._reread(client, peer, there)
+        if everything:
+            changed |= await self._read_on(client, peer)
+        if self.read_to_the_end:
+            changed |= self._weigh_what_was_told_early()
+        return changed
+
+    def _of(self, message_id: int) -> Held:
+        return self.held.setdefault(message_id, Held())
+
+    def _unsure_of(self, message_id: int) -> None:
+        held = self._of(message_id)
+        held.content = None
+        held.before_the_action = True
+
+    def _told(self, message: Message, pts: int | None) -> bool:
+        held = self._of(message.id)
+        held.told_of = held.in_this_chat = True
+
+        counted = _counted_already(self.snapshot.standing, pts)
+        if counted and self._past_the_cursor(message.id):
+            return False
+        if counted or (message.edit_date is None and self._below_ours(message.id)):
+            self._unsure_of(message.id)
+            return False
+        if not self.read_to_the_end and message.id > self.read_through:
+            self._early.append((message, pts))
+            return False
+        return self._told_after_the_snapshot(message, pts) and self._take(message, told=True)
+
+    def _told_of_reactions(self, message_id: int, reactions: list | None, without_own: bool) -> bool:
+        previous = self._of(message_id).content
+        if previous is None:
+            return False
+        log.note("update", kind="reactions", id=message_id)
+        self._touched.add(message_id)
+        seen = _with_reactions(previous, reactions, previous if without_own else None)
+        return self._record_reactions(previous, seen)
+
+    def _told_of_a_deletion(self, message_id: int, pts: int | None) -> bool:
+        if _counted_already(self.snapshot.standing, pts):
+            self._unsure_of(message_id)
+            return False
+        if not self.read_to_the_end and message_id > self.read_through:
+            self._early_deletions[message_id] = pts
+            return False
+        return (self.certain_deletions or self._of(message_id).in_this_chat) and self._gone(message_id)
+
+    def _weigh_what_was_told_early(self) -> bool:
+        early, self._early = self._early, []
+        early_deletions, self._early_deletions = self._early_deletions, {}
+
+        unread = []
+        for message, pts in early:
+            held = self._of(message.id)
+            if held.content is not None:
+                self._passed(message)
+            elif not held.gone:
+                unread.append((message, pts))
+        return self.notice(unread, early_deletions)
+
+    def _passed(self, message: Message) -> None:
+        if _version_by_others(message) and self._told_after_the_snapshot(message, None):
+            self.revisions.append({"change": self._kind(message.id), **serialize_message(message)})
 
     def _past_the_cursor(self, message_id: int) -> bool:
         return self.from_cursor and message_id > self.snapshot.last_id
@@ -367,25 +434,6 @@ class Collection:
         before_the_watch = self.snapshot.messages.get(message.id)
         boundary = self.snapshot.standing.pts
         return version is not None and _told_after(boundary, before_the_watch, version, pts)
-
-    async def read(self, client: TelegramClient, peer, everything: bool) -> bool:
-        touched, self._touched = self._touched, set()
-        if everything and self.caught_up:
-            touched = touched | set(self._refresh_batch())
-        there = sorted(message_id for message_id in touched if self.known.get(message_id, {}) is not None)
-
-        changed = await self._reread(client, peer, there)
-        if everything:
-            changed |= await self._read_on(client, peer)
-        if self.read_to_the_end:
-            early, self._early = self._early, []
-            early_deletions, self._early_deletions = self._early_deletions, {}
-            for message, _ in early:
-                if self.known.get(message.id) is not None and self._told_after_the_snapshot(message, None):
-                    self.revisions.append({"change": self._kind(message.id), **serialize_message(message)})
-            unread = [(message, pts) for message, pts in early if message.id not in self.known]
-            changed |= self.notice(unread, early_deletions)
-        return changed
 
     async def _read_on(self, client: TelegramClient, peer) -> bool:
         fresh = await client.get_messages(
@@ -412,7 +460,7 @@ class Collection:
         return changed
 
     def _refresh_batch(self) -> list[int]:
-        watched = sorted(message_id for message_id, message in self.known.items() if message is not None)
+        watched = sorted(message_id for message_id, held in self.held.items() if held.content is not None)
         if len(watched) <= REFRESH_LIMIT:
             return watched
         start = self._refresh_from % len(watched)
@@ -420,21 +468,24 @@ class Collection:
         return (watched[start:] + watched[:start])[:REFRESH_LIMIT]
 
     def _kind(self, message_id: int) -> str:
-        there_before = message_id in self.snapshot.messages or message_id in self._there_before
-        seen_before = there_before or message_id in self._own or self._below_ours(message_id)
+        held = self._of(message_id)
+        seen_before = held.before_the_action or held.own or self._below_ours(message_id)
         return "new" if message_id > self.snapshot.last_id and not seen_before else "edited"
 
     def _below_ours(self, message_id: int) -> bool:
-        return bool(self._own) and self.snapshot.last_id < message_id < min(self._own)
+        return self._first_own is not None and self.snapshot.last_id < message_id < self._first_own
 
     def _take(self, message: Message, told: bool = False) -> bool:
-        previous = self.known.get(message.id)
-        if message.id in self.known and previous is None:
+        held = self._of(message.id)
+        held.in_this_chat = True
+        if held.gone:
             return False
+
+        previous = held.content
         current = _serialized(message, previous)
         if previous is not None:
             current["sender"] = max(previous["sender"], current["sender"], key=len)
-        self.known[message.id] = current
+        held.content = current
         reported = self.changes.get(message.id)
         if reported is not None:
             self.changes[message.id] = {"change": reported["change"], **current}
@@ -442,9 +493,9 @@ class Collection:
         if previous is None:
             if not _by_the_account(message) and self._kind(message.id) == "new":
                 return self._report("new", current, None)
-            edit_told = told and not message.edit_hide and _may_be_edited_by_others(message)
+            edit_told = told and not message.edit_hide and _version_by_others(message)
             return edit_told and self._report("edited", current, None)
-        if _may_be_edited_by_others(message) and _content(previous) != _content(current):
+        if _version_by_others(message) and _content(previous) != _content(current):
             return self._report(self._kind(message.id), current, previous)
         return self._record_reactions(previous, current)
 
@@ -471,9 +522,10 @@ class Collection:
         return False
 
     def _gone(self, message_id: int) -> bool:
-        if message_id in self.known and self.known[message_id] is None:
+        held = self._of(message_id)
+        if held.gone:
             return False
-        self.known[message_id] = None
+        held.gone, held.content = True, None
         self.changes[message_id] = {"change": "deleted", "id": message_id}
         return True
 
@@ -584,7 +636,7 @@ def _by_the_account(message: Message) -> bool:
     return bool(message.out) and not message.via_bot_id
 
 
-def _may_be_edited_by_others(message: Message) -> bool:
+def _version_by_others(message: Message) -> bool:
     edited_post = bool(message.post) and message.edit_date is not None and not message.edit_hide
     return edited_post or not _by_the_account(message)
 

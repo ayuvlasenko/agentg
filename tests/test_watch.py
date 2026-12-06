@@ -745,6 +745,49 @@ def test_reaction_put_between_the_snapshot_and_the_action_is_not_a_reaction_to_i
     assert result.changes == []
 
 
+def test_deletion_after_the_action_counts_for_a_message_someone_reacted_to_before_it():
+    signals = ChatSignals()
+
+    async def scenario():
+        await signals.on_reactions(reaction_update(2, ("👀", 1)))
+        signals.act_begins()
+        await signals.on_delete(types.UpdateDeleteMessages(messages=[2], pts=9, pts_count=1))
+        return await watch_changes(
+            FakeChat(),
+            "bot",
+            snapshot_of([make_message(2, "Menu")], standing=Standing(8)),
+            signals=signals,
+            **(FAST | {"timeout": 0.2}),
+        )
+
+    result = asyncio.run(scenario())
+
+    assert result.changes == [{"change": "deleted", "id": 2}]
+
+
+def test_text_the_account_sent_from_another_device_while_a_wait_read_on_does_not_match():
+    sent_elsewhere = make_message(12, "Menu", out=True)
+    chat = FakeChat(make_message(11, "Hello"), sent_elsewhere)
+    signals = ChatSignals()
+
+    async def scenario():
+        await signals.on_message(told(sent_elsewhere, out=True))
+        return await watch_changes(
+            chat,
+            "bot",
+            Snapshot({}, 10),
+            signals=signals,
+            expect="Menu",
+            from_cursor=True,
+            **(FAST | {"timeout": 0.3}),
+        )
+
+    result = asyncio.run(scenario())
+
+    assert not result.matched
+    assert [change["id"] for change in result.changes] == [11]
+
+
 def test_reaction_told_of_after_the_action_to_a_message_that_changed_before_it_is_not_weighed():
     liked_twice = make_message(2, "Post", reactions=reactions(("👍", 2)))
     signals = ChatSignals()
