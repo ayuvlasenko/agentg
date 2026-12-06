@@ -242,7 +242,7 @@ uv run ruff check src tests
 uv run ruff format src tests
 ```
 
-`uv tool install --editable .` puts the checkout on `PATH` as `agentg`. [AGENTS.md](AGENTS.md) holds the rules for coding agents that work on agentg: what counts as a breaking change and how a release is made.
+`uv tool install --editable .` puts the checkout on `PATH` as `agentg`. [docs/architecture.md](docs/architecture.md) explains how agentg is built: the modules, the path of a command and how it decides what a bot did after an action. [AGENTS.md](AGENTS.md) holds the rules for coding agents that work on agentg: what counts as a breaking change and how a release is made.
 
 ## License
 
