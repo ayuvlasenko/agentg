@@ -35,9 +35,10 @@ async def log_in(
             return _authorized(login, await login.client.get_me(), "session")
         if qr:
             return await qr_login(login, password)
-        if sys.stdin.isatty():
-            return await interactive_login(login, phone)
-        return await send_code(login, phone)
+        with accounts.app_reserved(account, login.app_name):
+            if sys.stdin.isatty():
+                return await interactive_login(login, phone)
+            return await send_code(login, phone)
 
 
 async def send_code(login: LoginSession, phone: str) -> dict:

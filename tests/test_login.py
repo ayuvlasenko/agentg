@@ -126,6 +126,14 @@ class NewSessionClient:
     async def send_code_request(self, phone):
         return types.auth.SentCode(type=types.auth.SentCodeTypeApp(length=5), phone_code_hash="hash")
 
+    async def sign_in(self, phone=None, code=None, *, password=None, phone_code_hash=None):
+        return USER
+
+
+def interactive(monkeypatch) -> None:
+    monkeypatch.setattr(session, "TelegramClient", partial(NewSessionClient, []))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
 
 def test_sending_a_code_asks_telegram_once_whether_the_session_is_logged_in(monkeypatch):
     requests = []
@@ -140,7 +148,73 @@ def test_sending_a_code_asks_telegram_once_whether_the_session_is_logged_in(monk
     assert requests == ["GetStateRequest"]
 
 
+def test_the_app_of_an_interactive_login_cannot_be_removed_while_it_asks_for_the_phone(monkeypatch):
+    apps.add_app("main", 1, "main-hash")
+    interactive(monkeypatch)
+    refusals = []
+
+    def answer(question, **options):
+        if question == "Phone number":
+            try:
+                apps.remove_app("main")
+            except AgentgError as error:
+                refusals.append(error.code)
+            return "+10000000007"
+        return "12345"
+
+    monkeypatch.setattr(login, "ask", answer)
+
+    result = asyncio.run(login.log_in(Account("john"), None, phone=None, code=None, password=None, qr=False))
+
+    assert result["status"] == "authorized"
+    assert refusals == ["app_in_use"]
+    assert [app["name"] for app in apps.list_apps()] == ["main"]
+
+
+def test_an_interactive_login_stopped_at_the_phone_prompt_leaves_no_account(monkeypatch):
+    apps.add_app("main", 1, "main-hash")
+    interactive(monkeypatch)
+
+    def interrupted(question, **options):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(login, "ask", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(login.log_in(Account("john"), None, phone=None, code=None, password=None, qr=False))
+
+    assert accounts.list_accounts() == []
+
+
+def test_an_interactive_login_stopped_at_the_code_prompt_keeps_the_phone_it_sent_the_code_to(monkeypatch):
+    apps.add_app("main", 1, "main-hash")
+    interactive(monkeypatch)
+
+    def answer(question, **options):
+        if question == "Phone number":
+            return "+10000000007"
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(login, "ask", answer)
+
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(login.log_in(Account("john"), None, phone=None, code=None, password=None, qr=False))
+
+    assert [(account["name"], account["phone"]) for account in accounts.list_accounts()] == [
+        ("john", "+10000000007")
+    ]
+
+
+def test_a_qr_login_whose_app_was_removed_meanwhile_fails_before_showing_a_code():
+    with pytest.raises(AgentgError) as error:
+        asyncio.run(qr_login(LoginSession(FakeClient(FakeQR(USER)), Account("john"), "main", False), None))
+
+    assert error.value.code == "app_not_found"
+    assert accounts.list_accounts() == []
+
+
 def test_expired_qr_codes_are_replaced_until_one_is_scanned():
+    apps.add_app("main", 1, "main-hash")
     qr = FakeQR(TimeoutError(), TimeoutError(), USER)
 
     result = asyncio.run(qr_login(LoginSession(FakeClient(qr), Account("john"), "main", False), None))
@@ -159,6 +233,7 @@ def test_expired_qr_codes_are_replaced_until_one_is_scanned():
 
 
 def test_scanned_qr_on_an_account_with_two_step_verification_uses_the_password():
+    apps.add_app("main", 1, "main-hash")
     client = FakeClient(FakeQR(errors.SessionPasswordNeededError(request=None)))
 
     result = asyncio.run(qr_login(LoginSession(client, Account("john"), "main", False), "secret"))
@@ -202,6 +277,7 @@ def test_the_app_of_a_qr_login_cannot_be_removed_while_the_code_is_shown():
 
 
 def test_missing_password_without_a_terminal_says_how_to_pass_it():
+    apps.add_app("main", 1, "main-hash")
     client = FakeClient(FakeQR(errors.SessionPasswordNeededError(request=None)))
 
     with pytest.raises(NotAuthorized) as error:
@@ -212,6 +288,7 @@ def test_missing_password_without_a_terminal_says_how_to_pass_it():
 
 
 def test_login_gives_up_when_nobody_scans(monkeypatch):
+    apps.add_app("main", 1, "main-hash")
     monkeypatch.setattr(login, "QR_ATTEMPTS", 2)
 
     with pytest.raises(AgentgError) as error:

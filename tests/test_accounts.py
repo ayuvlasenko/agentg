@@ -144,3 +144,16 @@ def test_removing_the_default_skips_accounts_that_never_finished_logging_in():
     accounts.forget_account(alice)
 
     assert load_config()["default_account"] == "carol"
+
+
+def test_a_login_undone_after_its_account_was_made_default_moves_the_default_on():
+    apps.add_app("main", 1, "main-hash")
+    accounts.record_user(Account("bob"), types.User(id=2), "main")
+
+    with pytest.raises(KeyboardInterrupt):
+        with accounts.app_reserved(Account("john"), "main"):
+            accounts.set_default("john")
+            raise KeyboardInterrupt
+
+    assert load_config()["default_account"] == "bob"
+    assert [account["name"] for account in accounts.list_accounts()] == ["bob"]

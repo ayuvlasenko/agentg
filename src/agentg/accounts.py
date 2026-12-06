@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -105,9 +107,25 @@ def record_phone(account: Account, phone: str, app_name: str) -> None:
         entry |= {"phone": phone, "app": app_name}
 
 
-def record_app(account: Account, app_name: str) -> None:
+def record_app(account: Account, app_name: str) -> bool:
     with editing_config() as config:
+        apps.require_app(config, app_name)
+        created = account.name not in config["accounts"]
         config["accounts"].setdefault(account.name, {})["app"] = app_name
+        return created
+
+
+@contextmanager
+def app_reserved(account: Account, app_name: str) -> Iterator[None]:
+    created = record_app(account, app_name)
+    try:
+        yield
+    except BaseException:
+        if created:
+            with editing_config() as config:
+                if config["accounts"].get(account.name) == {"app": app_name}:
+                    _drop_entry(config, account.name)
+        raise
 
 
 def record_user(account: Account, user: types.User, app_name: str) -> None:
@@ -146,7 +164,11 @@ def delete_session(account: Account) -> None:
 def forget_account(account: Account) -> None:
     delete_session(account)
     with editing_config() as config:
-        config["accounts"].pop(account.name, None)
-        if config["default_account"] == account.name:
-            logged_in = (name for name, entry in config["accounts"].items() if "user_id" in entry)
-            config["default_account"] = next(logged_in, None)
+        _drop_entry(config, account.name)
+
+
+def _drop_entry(config: dict, name: str) -> None:
+    config["accounts"].pop(name, None)
+    if config["default_account"] == name:
+        logged_in = (other for other, entry in config["accounts"].items() if "user_id" in entry)
+        config["default_account"] = next(logged_in, None)
