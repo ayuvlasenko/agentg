@@ -7,7 +7,7 @@ description: Test Telegram bots end to end as a real Telegram user through the a
 
 agentg drives a real Telegram user account over MTProto, so you see a bot the way a person does: replies, edits, keyboards, callback toasts. Every command prints one JSON object on stdout. Errors go to stderr as JSON, `{"error": "<code>", "message": "..."}`, with a non-zero exit code; `run` puts the error of a failed step into that step on stdout instead. The code is agentg's own, or Telegram's in lower case (`message_id_invalid`), or, for a failure nobody foresaw, the name of its kind (`connection_error` when Telegram cannot be reached). A wrong command line is the exception: exit code 2 with a plain-text usage message on stderr.
 
-Start with `agentg account list`. It works offline and shows the logged-in accounts. If it shows none, or a command fails with `no_app` or `not_authorized`, see Setup at the end. If it shows `skill_outdated`, the copy of this skill in the folder it names is not the one the installed agentg came with: tell the user to run `agentg skill install`, and until then trust `agentg <command> --help` over this text and over `reference.md`.
+Start with `agentg account list`. It works offline and shows the logged-in accounts. If it shows none, or a command fails with `no_app` or `not_authorized`, see Setup at the end. If it shows `skill_outdated`, the copy of this skill in the folder it names is not the one the installed agentg came with: tell the user to run `agentg skill update`, and until then trust `agentg <command> --help` over this text and over `reference.md`.
 
 ## How to test a bot
 
@@ -311,4 +311,4 @@ Do not loop on step 1: Telegram rate-limits code requests. When the code does no
 
 ## When the skill and the CLI disagree
 
-If a command or a flag from this skill is rejected as unknown, this copy of the skill is probably older or newer than the installed agentg. Trust `agentg <command> --help` over this text and over `reference.md`, and tell the user to run `agentg skill install`. `agentg account list` reports a copy that fell behind under `skill_outdated`, for the folders `skill install` wrote to.
+If a command or a flag from this skill is rejected as unknown, this copy of the skill is probably older or newer than the installed agentg. Trust `agentg <command> --help` over this text and over `reference.md`, and tell the user to run `agentg skill update`. `agentg account list` reports a copy that fell behind under `skill_outdated`, for the folders `skill install` wrote to.
