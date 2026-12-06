@@ -16,4 +16,5 @@
 ## Releases
 
 - Only on request: `uv version --bump <part>`, put the new tag into the install command in `README.md`, commit, tag `vX.Y.Z` equal to `project.version`, push the tag.
+- The pushed tag runs `.github/workflows/homebrew.yml`, which points the formula in `ayuvlasenko/homebrew-tap` at the tag, regenerates its Python resources, installs and tests it, and pushes it. It needs the `HOMEBREW_TAP_TOKEN` secret with write access to that repository.
 - While the version is 0.x, a breaking change bumps minor, any other change bumps patch.

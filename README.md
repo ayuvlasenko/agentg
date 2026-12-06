@@ -26,9 +26,16 @@ The agent reads what the bot did under `changes` and goes on, for example with `
 
 ## Quick start
 
-agentg runs on Linux and macOS. It installs with [uv](https://docs.astral.sh/uv/), which also brings Python 3.12 or later when the machine has none.
+agentg runs on Linux and macOS. It installs with [Homebrew](https://brew.sh) or with [uv](https://docs.astral.sh/uv/); either brings the Python it needs.
 
-1. Install agentg and its agent skill:
+1. Install agentg and its agent skill, with Homebrew:
+
+   ```bash
+   brew install ayuvlasenko/tap/agentg
+   agentg skill install
+   ```
+
+   or with uv:
 
    ```bash
    uv tool install git+https://github.com/ayuvlasenko/agentg@v0.2.0
@@ -57,7 +64,7 @@ To log in with a code, or to keep several accounts and apps, see [Accounts](#acc
 
 ## With your agent
 
-`agentg skill install` copies the agent skill into `~/.claude/skills/agentg`, where Claude Code finds it. The skill teaches the agent the commands, the output and how to test a bot step by step, and the agent picks it up whenever you ask it about a Telegram bot:
+`agentg skill install` puts the agent skill into `~/.claude/skills/agentg`, where Claude Code finds it. The skill teaches the agent the commands, the output and how to test a bot step by step, and the agent picks it up whenever you ask it about a Telegram bot:
 
 - "Send /start to @my_bot and see what it answers."
 - "Go through the signup in @my_bot and tell me where it breaks."
@@ -70,12 +77,16 @@ The skill also covers what working with a real account takes: when a form needs 
 
 For another agent that reads [Agent Skills](https://agentskills.io), install the skill into its skills folder with `agentg skill install --skills-dir <folder>`. An agent without skills can be pointed at [`src/agentg/skill/SKILL.md`](src/agentg/skill/SKILL.md) and the [`reference.md`](src/agentg/skill/reference.md) beside it, which holds the `--help` of every command.
 
-The skill belongs to the installed version of agentg; `agentg account list` names an installed copy that fell behind under `skill_outdated`. Each release is a git tag, listed under [tags](https://github.com/ayuvlasenko/agentg/tags); to move to another one, install its tag and then the skill again:
+The skill belongs to the installed version of agentg. Under Homebrew, `agentg skill install` makes `~/.claude/skills/agentg` a link to the skill of the installed formula, so `brew upgrade agentg` brings the new skill along. Homebrew installs the latest release only.
+
+Under uv, the skill is a copy, and `agentg account list` names a copy that fell behind under `skill_outdated`. Each release is a git tag, listed under [tags](https://github.com/ayuvlasenko/agentg/tags); to move to another one, install its tag and then the skill again:
 
 ```bash
 uv tool install --reinstall git+https://github.com/ayuvlasenko/agentg@<tag>
 agentg skill install
 ```
+
+`agentg skill remove` takes the skill out of a folder that `skill install` put it into. Under Homebrew, run it before `brew uninstall agentg`, which would leave the link pointing nowhere.
 
 ## On your own
 

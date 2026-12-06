@@ -42,6 +42,7 @@ from agentg.session import is_authorized, open_client, open_login
 from agentg.watch import CLOSING_LOOK_SECONDS
 
 NEGATIVE_NUMBER = re.compile(r"-\d+(\.\d+)?")
+HOMEBREW_SKILL = Path("share", "agentg", "skill")
 
 
 class PeerCommand(click.Command):
@@ -1644,6 +1645,14 @@ def chat_topics(chat_peer: str, account_name: str | None) -> None:
     run(account_name, work)
 
 
+skills_dir_option = click.option(
+    "--skills-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=Path.home() / ".claude" / "skills",
+    show_default="~/.claude/skills",
+)
+
+
 @cli.group(help="The agent skill that teaches AI agents to use agentg.")
 def skill() -> None:
     pass
@@ -1651,24 +1660,75 @@ def skill() -> None:
 
 @skill.command(
     name="install",
-    help="Copy the skill bundled with this agentg version into <skills-dir>/agentg. "
-    "Run it again after updating agentg: account list names a copy that fell behind.",
+    help="Put the skill bundled with this agentg version into <skills-dir>/agentg. "
+    "An agentg installed with Homebrew makes it a link to the skill of the installed formula, "
+    "so brew upgrade updates the skill too, and the output names the link target under linked_to. "
+    "Any other agentg copies the skill: run it again after updating agentg, "
+    "account list names a copy that fell behind.",
 )
-@click.option(
-    "--skills-dir",
-    type=click.Path(file_okay=False, path_type=Path),
-    default=Path.home() / ".claude" / "skills",
-    show_default="~/.claude/skills",
-)
+@skills_dir_option
 def skill_install(skills_dir: Path) -> None:
     def action() -> dict:
-        target = (skills_dir / "agentg").resolve()
-        with resources.as_file(resources.files("agentg") / "skill") as source:
-            shutil.copytree(source, target, dirs_exist_ok=True)
+        target = skills_dir.resolve() / "agentg"
+        formula_skill = homebrew_skill()
+        if formula_skill:
+            link_skill(target, formula_skill)
+        else:
+            target = copy_skill(target)
         accounts.record_skill_folder(target)
-        return {"installed": str(target)}
+        return {"installed": str(target)} | ({"linked_to": str(formula_skill)} if formula_skill else {})
 
     handle(action)
+
+
+@skill.command(
+    name="remove",
+    help="Remove the skill that skill install put into <skills-dir>/agentg, the copy or the link, "
+    "and forget the folder. A folder that skill install did not write to stays as it is. "
+    "With Homebrew, run it before brew uninstall agentg, which leaves the link pointing nowhere.",
+)
+@skills_dir_option
+def skill_remove(skills_dir: Path) -> None:
+    def action() -> dict:
+        target = skills_dir.resolve() / "agentg"
+        installed = {target, target.resolve()} & set(accounts.skill_folders())
+        if not installed:
+            raise AgentgError("skill_not_installed", f"skill install did not put the skill into {target}")
+        delete_skill(target)
+        accounts.forget_skill_folders(installed)
+        return {"removed": str(target)}
+
+    handle(action)
+
+
+def homebrew_skill() -> Path | None:
+    keg = Path(sys.prefix).resolve().parent
+    if keg.parent.name != "agentg" or keg.parent.parent.name != "Cellar":
+        return None
+    formula_skill = keg.parents[2] / "opt" / "agentg" / HOMEBREW_SKILL
+    return formula_skill if formula_skill.resolve() == (keg / HOMEBREW_SKILL).resolve() else None
+
+
+def link_skill(target: Path, formula_skill: Path) -> None:
+    delete_skill(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(formula_skill, target_is_directory=True)
+
+
+def delete_skill(target: Path) -> None:
+    if target.is_symlink():
+        target.unlink()
+    elif target.exists():
+        shutil.rmtree(target)
+
+
+def copy_skill(target: Path) -> Path:
+    if target.is_symlink() and (not target.exists() or target.resolve().match(f"*/{HOMEBREW_SKILL}")):
+        target.unlink()
+    target = target.resolve()
+    with resources.as_file(resources.files("agentg") / "skill") as source:
+        shutil.copytree(source, target, dirs_exist_ok=True)
+    return target
 
 
 def outdated_skills() -> list[str]:

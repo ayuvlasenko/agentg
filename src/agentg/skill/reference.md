@@ -981,7 +981,8 @@ Options:
   --help  Show this message and exit.
 
 Commands:
-  install  Copy the skill bundled with this agentg version into <skills-dir>/agentg.
+  install  Put the skill bundled with this agentg version into <skills-dir>/agentg.
+  remove   Remove the skill that skill install put into <skills-dir>/agentg, the copy or the...
 ```
 
 ## agentg skill install
@@ -989,8 +990,24 @@ Commands:
 ```
 Usage: agentg skill install [OPTIONS]
 
-  Copy the skill bundled with this agentg version into <skills-dir>/agentg. Run it again after
-  updating agentg: account list names a copy that fell behind.
+  Put the skill bundled with this agentg version into <skills-dir>/agentg. An agentg installed with
+  Homebrew makes it a link to the skill of the installed formula, so brew upgrade updates the skill
+  too, and the output names the link target under linked_to. Any other agentg copies the skill: run
+  it again after updating agentg, account list names a copy that fell behind.
+
+Options:
+  --skills-dir DIRECTORY  [default: (~/.claude/skills)]
+  --help                  Show this message and exit.
+```
+
+## agentg skill remove
+
+```
+Usage: agentg skill remove [OPTIONS]
+
+  Remove the skill that skill install put into <skills-dir>/agentg, the copy or the link, and forget
+  the folder. A folder that skill install did not write to stays as it is. With Homebrew, run it
+  before brew uninstall agentg, which leaves the link pointing nowhere.
 
 Options:
   --skills-dir DIRECTORY  [default: (~/.claude/skills)]
