@@ -31,7 +31,7 @@ A peer is `@username`, a `t.me` link, or a numeric id, negative group ids includ
 agentg send @my_bot /start --expect "Main menu"
 ```
 
-It snapshots the chat, sends the text exactly as given (no Markdown parsing), then watches the chat. While the command runs, Telegram tells agentg of new messages, edits, deletions, reactions and the bot's typing as they happen, and agentg takes them in the order Telegram gives them, the way a Telegram app does; when nothing arrives for 2 seconds, it re-reads the history in case an update was lost, and it reads it once more before it reports that the chat went quiet or the time ran out. Output:
+It snapshots the chat, sends the text exactly as given (no Markdown parsing), then watches the chat. While the command runs, Telegram tells agentg of new messages, edits, deletions, reactions and the bot's typing as they happen, and agentg takes them in the order Telegram gives them, the way a Telegram app does; every 2 seconds it also re-reads the history in case an update was lost, and it reads it once more before it reports that the chat went quiet or the time ran out. Output:
 
 ```json
 {"sent": {...}, "status": "ok", "changes": [{"change": "new", "id": 812, "text": "Main menu", ...}], "settled": false, "last_id": 812, "matched": true}
