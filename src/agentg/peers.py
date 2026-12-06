@@ -1,13 +1,17 @@
+import re
+
 from telethon import TelegramClient, errors, utils
 from telethon.tl import types
 
 from agentg.errors import AgentgError
 
+NUMERIC_ID = re.compile(r"-?[0-9]+")
+
 
 def parse_peer(value: str | int) -> str | int:
     if isinstance(value, int):
         return value
-    return int(value) if value.lstrip("-").isdigit() else value
+    return int(value) if NUMERIC_ID.fullmatch(value) else value
 
 
 async def resolve_peer(client: TelegramClient, value: str | int):

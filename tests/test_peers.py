@@ -102,3 +102,11 @@ def test_peer_outside_the_chats_fails_with_peer_not_found(peer):
 
     assert raised.value.code == "peer_not_found"
     assert client.scans == (1 if peer.lstrip("-").isdigit() else 0)
+
+
+@pytest.mark.parametrize("peer", ["--100555", "²"])
+def test_text_that_only_looks_like_a_number_is_looked_up_by_name(peer):
+    with pytest.raises(AgentgError) as raised:
+        asyncio.run(resolve_peer(FakeDialogs(), peer))
+
+    assert raised.value.code == "peer_not_found"
