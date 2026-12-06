@@ -19,6 +19,7 @@ from agentg import (
     content,
     locks,
     log,
+    members,
     membership,
     messages,
     miniapps,
@@ -1373,6 +1374,7 @@ def chats(limit: int, after: Position | None, query: str | None, account_name: s
 
 
 @cli.command(
+    name="members",
     help="List a page of the members of a group or channel with their status: creator, admin, member, "
     "restricted or banned, with an admin's rights and a restricted or banned member's restrictions and "
     "end date. more: true means further members follow: pass next as --after for the next page. "
@@ -1388,7 +1390,7 @@ def chats(limit: int, after: Position | None, query: str | None, account_name: s
 @click.option(
     "--filter",
     "member_filter",
-    type=click.Choice(membership.MEMBER_FILTERS),
+    type=click.Choice(members.MEMBER_FILTERS),
     default="all",
     show_default=True,
     help="Which members to list.",
@@ -1396,14 +1398,14 @@ def chats(limit: int, after: Position | None, query: str | None, account_name: s
 @click.option("--query", help="Keep the members whose name or username matches this text.")
 @click.option(
     "--limit",
-    type=click.IntRange(1, membership.MEMBERS_PER_REQUEST),
+    type=click.IntRange(1, members.MEMBERS_PER_REQUEST),
     default=30,
     show_default=True,
     help="Members per page.",
 )
 @click.option("--after", type=click.IntRange(min=0), default=0, help="The next value of the previous page.")
 @account_option
-def members(
+def chat_members(
     chat: str,
     user: str | None,
     member_filter: str,
@@ -1418,8 +1420,8 @@ def members(
     async def work(client: TelegramClient) -> dict:
         group = await resolve_peer(client, chat)
         if user is not None:
-            return {"member": await membership.member_status(client, group, await resolve_peer(client, user))}
-        return await membership.list_members(client, group, member_filter, query, limit, after)
+            return {"member": await members.member_status(client, group, await resolve_peer(client, user))}
+        return await members.list_members(client, group, member_filter, query, limit, after)
 
     run(account_name, work)
 

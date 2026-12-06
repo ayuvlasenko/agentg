@@ -642,7 +642,7 @@ def test_member_step_fails_the_run_when_the_status_differs(tmp_path, monkeypatch
     async def member_status(client, chat, user):
         return {"user": {"id": 7}, "status": "restricted"}
 
-    monkeypatch.setattr(scenario.membership, "member_status", member_status)
+    monkeypatch.setattr(scenario.members, "member_status", member_status)
     source = write_scenario(
         tmp_path,
         {

@@ -8,7 +8,7 @@ from pathlib import Path
 from telethon import TelegramClient, utils
 from telethon.tl import types
 
-from agentg import clicks, content, inline, log, membership, messages, reaction
+from agentg import clicks, content, inline, log, members, membership, messages, reaction
 from agentg.buttons import ButtonSelector
 from agentg.config import LOCAL_NAME
 from agentg.content import is_count, is_text
@@ -162,8 +162,8 @@ def _check_value(where: str, action: str, step: dict, senders: set[int]) -> None
     elif not _is_peer(value):
         _invalid(f'{where}: "{action}" must be a username, a t.me link or a numeric id')
 
-    if "expect_status" in step and step["expect_status"] not in membership.MEMBER_STATUSES:
-        _invalid(f'{where}: "expect_status" must be one of: {", ".join(membership.MEMBER_STATUSES)}')
+    if "expect_status" in step and step["expect_status"] not in members.MEMBER_STATUSES:
+        _invalid(f'{where}: "expect_status" must be one of: {", ".join(members.MEMBER_STATUSES)}')
     rights = step.get("rights")
     if "rights" in step and not (
         isinstance(rights, list)
@@ -550,7 +550,7 @@ async def _perform(
 
     target = await memory.peer(client, value)
     if action == "member":
-        return _checked_member(await membership.member_status(client, chat, target), step), None
+        return _checked_member(await members.member_status(client, chat, target), step), None
     if action == "leave":
         return await membership.leave_chat(client, target, waiting, watch), None
     if action == "block":
