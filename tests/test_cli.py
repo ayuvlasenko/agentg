@@ -12,7 +12,7 @@ from click.testing import CliRunner
 from telethon import errors, utils
 from telethon.tl import types
 
-from agentg import accounts
+from agentg import accounts, apps, locks, paths, session
 from agentg import cli as cli_module
 from agentg.accounts import Account
 from agentg.cli import cli
@@ -110,7 +110,7 @@ def test_api_id_beyond_what_telegram_accepts_is_refused():
 
     assert exit_code == 2
     assert "--api-id" in stderr
-    assert accounts.list_apps() == []
+    assert apps.list_apps() == []
 
 
 @pytest.mark.parametrize(
@@ -121,7 +121,7 @@ def test_app_add_without_terminal_needs_both_options(given, missing):
 
     assert exit_code == 2
     assert f"Missing option '{missing}'" in stderr
-    assert accounts.list_apps() == []
+    assert apps.list_apps() == []
 
 
 def run_in_terminal(*args: str) -> tuple[int, int]:
@@ -157,7 +157,7 @@ def test_app_add_on_a_terminal_prompts_for_the_credentials_and_hides_the_hash():
     assert exit_code_of(pid) == 0
     assert b"0123abcd" not in output
     assert json.loads(output[output.index(b"{") :]) == {"app": "main", "api_id": 123, "default": True}
-    assert accounts.app_credentials("main") == accounts.App(123, "0123abcd")
+    assert apps.credentials("main") == apps.App(123, "0123abcd")
 
 
 def test_app_add_on_a_terminal_refuses_a_taken_name_before_prompting():
@@ -185,7 +185,7 @@ def test_session_copied_from_another_machine_is_refused_before_connecting():
     add_app()
     account = Account("alice")
     accounts.record_phone(account, "+10000000001", "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
     account.binding_file.write_text(json.dumps({"machine_id": "other", "hostname": "macbook"}))
 
@@ -198,7 +198,7 @@ def test_session_copied_from_another_machine_is_refused_before_connecting():
 def test_removing_a_foreign_session_deletes_it_without_logging_out():
     account = Account("alice")
     accounts.record_phone(account, "+10000000001", "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
 
     exit_code, stdout, _ = invoke("account", "remove", "alice")
@@ -226,7 +226,7 @@ def test_negative_chat_id_is_taken_as_the_peer_not_as_an_option():
     add_app()
     account = Account("alice")
     accounts.record_phone(account, "+10000000001", "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
 
     exit_code, _, stderr = invoke("history", "-1001234567890", "-a", "alice")
@@ -437,9 +437,9 @@ def remove_with_log_out(monkeypatch, confirmed: bool):
     monkeypatch.setattr(cli_module, "open_client", fake_open_client)
     account = Account("alice")
     accounts.record_user(account, types.User(id=1), "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
-    accounts.bind_session(account)
+    session.bind_session(account)
     return account, invoke("account", "remove", "alice")
 
 
@@ -471,9 +471,9 @@ def test_session_telegram_does_not_recognize_is_removed_without_a_log_out(monkey
     monkeypatch.setattr(cli_module, "open_client", unrecognized)
     account = Account("alice")
     accounts.record_user(account, types.User(id=1), "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
-    accounts.bind_session(account)
+    session.bind_session(account)
 
     exit_code, stdout, _ = invoke("account", "remove", "alice")
 
@@ -751,7 +751,7 @@ def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkey
 
     monkeypatch.setattr(cli_module, "open_client", fake_open_client)
     monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(accounts, "HOLD_MARGIN_SECONDS", 0)
+    monkeypatch.setattr(locks, "HOLD_MARGIN_SECONDS", 0)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     source = tmp_path / "scenario.json"
     steps = [{"send": "/a", "timeout": 100}, {"send": "/b", "timeout": 50}]
@@ -764,7 +764,7 @@ def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkey
 
 
 def test_run_waits_for_the_lock_of_every_account_it_acts_as(tmp_path, monkeypatch):
-    monkeypatch.setattr(accounts, "HOLD_MARGIN_SECONDS", 0)
+    monkeypatch.setattr(locks, "HOLD_MARGIN_SECONDS", 0)
 
     @asynccontextmanager
     async def fake_open_client(account, **options):
@@ -777,7 +777,7 @@ def test_run_waits_for_the_lock_of_every_account_it_acts_as(tmp_path, monkeypatc
     steps = [{"member": "@user"}, {"member": "@user", "as": "bob"}]
     source.write_text(json.dumps({"peer": "@bot", "steps": steps}))
 
-    with accounts.locked(Account("bob"), hold_seconds=0.3):
+    with locks.locked(Account("bob"), hold_seconds=0.3):
         exit_code, _, stderr = invoke("run", str(source), "-a", "alice")
 
     assert exit_code == 6

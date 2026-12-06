@@ -15,7 +15,19 @@ import click
 from telethon import TelegramClient, errors
 from telethon.tl import types
 
-from agentg import accounts, bots, content, log, membership, messages, miniapps, sandbox, scenario
+from agentg import (
+    accounts,
+    apps,
+    bots,
+    content,
+    locks,
+    log,
+    membership,
+    messages,
+    miniapps,
+    sandbox,
+    scenario,
+)
 from agentg.accounts import Account
 from agentg.actions import (
     DEFAULT_SETTLE,
@@ -38,7 +50,7 @@ from agentg.serialize import (
     serialize_media,
     without_none,
 )
-from agentg.session import is_authorized, open_client, open_login
+from agentg.session import is_authorized, open_client, open_login, session_origin
 from agentg.watch import CLOSING_LOOK_SECONDS
 
 NEGATIVE_NUMBER = re.compile(r"-\d+(\.\d+)?")
@@ -292,7 +304,7 @@ async def with_clients(
     hold_seconds: float,
     **options,
 ) -> dict:
-    with accounts.locked(*involved, hold_seconds=hold_seconds):
+    with locks.locked(*involved, hold_seconds=hold_seconds):
         async with AsyncExitStack() as stack:
             clients = {
                 account.name: await stack.enter_async_context(
@@ -445,8 +457,8 @@ def app_add(name: str, api_id: int | None, api_hash: str | None) -> None:
                 raise click.UsageError(f"Missing option '{option}'.")
 
     def action() -> dict:
-        accounts.check_new_app_name(name)
-        return accounts.add_app(
+        apps.check_new_app_name(name)
+        return apps.add_app(
             name,
             ask("api_id", value_type=API_ID) if api_id is None else api_id,
             ask("api_hash", hide_input=True) if api_hash is None else api_hash,
@@ -459,7 +471,7 @@ def app_add(name: str, api_id: int | None, api_hash: str | None) -> None:
     name="list", help="List the apps with their api_id and the accounts that use each, without the api_hash."
 )
 def app_list() -> None:
-    handle(lambda: {"apps": accounts.list_apps()})
+    handle(lambda: {"apps": apps.list_apps()})
 
 
 @app.command(
@@ -469,7 +481,7 @@ def app_list() -> None:
 @click.argument("name")
 def app_default(name: str) -> None:
     def action() -> dict:
-        accounts.set_default_app(name)
+        apps.set_default_app(name)
         return {"default_app": name}
 
     handle(action)
@@ -479,7 +491,7 @@ def app_default(name: str) -> None:
 @click.argument("name")
 def app_remove(name: str) -> None:
     def action() -> dict:
-        accounts.remove_app(name)
+        apps.remove_app(name)
         return {"removed": name}
 
     handle(action)
@@ -604,9 +616,9 @@ def account_remove(name: str) -> None:
 
     def action() -> dict:
         account = accounts.resolve_account(name)
-        with accounts.locked(account):
+        with locks.locked(account):
             logged_out = False
-            if account.session_file.exists() and accounts.session_origin(account) is None:
+            if account.session_file.exists() and session_origin(account) is None:
                 with suppress(errors.AuthKeyNotFound):
                     logged_out = with_client(account, log_out, require_auth=False, take_lock=False)[
                         "logged_out"

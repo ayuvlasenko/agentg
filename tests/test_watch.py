@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from telethon.tl import types
 
-from agentg import log
+from agentg import log, paths
 from agentg import watch as watch_module
 from agentg.serialize import serialize_message
 from agentg.watch import (
@@ -278,7 +278,7 @@ def test_collected_changes_are_logged_with_their_texts():
 
     watch(chat, Snapshot({}, 0))
 
-    assert 'event=change kind=new id=1 text="Main menu"' in log.log_file().read_text()
+    assert 'event=change kind=new id=1 text="Main menu"' in paths.log_file().read_text()
 
 
 def poll_message(voters: int, closed: bool = False):

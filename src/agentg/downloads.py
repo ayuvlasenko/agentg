@@ -5,8 +5,9 @@ from pathlib import Path
 from telethon import TelegramClient
 from telethon.tl.custom import Message
 
-from agentg import accounts, messages
+from agentg import messages
 from agentg.errors import AgentgError, option
+from agentg.paths import downloads_dir
 from agentg.serialize import has_file
 
 DOWNLOAD_TIMEOUT = 300.0
@@ -20,7 +21,7 @@ async def message_with_file(client: TelegramClient, peer, message_id: int | None
 
 async def save_file(client: TelegramClient, message: Message, out: Path | None, timeout: float) -> Path:
     into_folder = out is None or out.is_dir()
-    folder = (out or accounts.downloads_dir()) if into_folder else out.parent
+    folder = (out or downloads_dir()) if into_folder else out.parent
     folder.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(dir=folder, prefix=".agentg-") as partial:

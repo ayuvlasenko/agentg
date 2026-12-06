@@ -1,4 +1,5 @@
 import io
+import json
 import signal
 import sys
 from collections.abc import Iterator
@@ -24,10 +25,24 @@ async def send_code(client: TelegramClient, account: Account, app_name: str, pho
 
     sent = await client.send_code_request(phone)
     accounts.record_phone(account, phone, app_name)
-    accounts.save_pending_login(account, phone, sent.phone_code_hash)
+    _save_pending_login(account, phone, sent.phone_code_hash)
     result = {"status": "code_sent", "account": account.name, "phone": phone, **serialize_sent_code(sent)}
     log.note("code_sent", account=account.name, delivery=result.get("delivery", {}).get("type"))
     return result
+
+
+def _save_pending_login(account: Account, phone: str, phone_code_hash: str) -> None:
+    pending = {"phone": phone, "phone_code_hash": phone_code_hash}
+    account.pending_login_file.write_text(json.dumps(pending))
+
+
+def _load_pending_login(account: Account) -> dict:
+    if not account.pending_login_file.exists():
+        raise AgentgError(
+            "no_pending_login",
+            f"No login in progress for {account.name!r}. Run: agentg login {account.name} --phone <phone>",
+        )
+    return json.loads(account.pending_login_file.read_text())
 
 
 def describe_delivery(sent: dict) -> str:
@@ -41,7 +56,7 @@ async def sign_in(
 ) -> dict:
     user = None
     if code:
-        pending = accounts.load_pending_login(account)
+        pending = _load_pending_login(account)
         try:
             user = await client.sign_in(pending["phone"], code, phone_code_hash=pending["phone_code_hash"])
         except errors.SessionPasswordNeededError:
@@ -50,7 +65,7 @@ async def sign_in(
     if user is None:
         user = await client.sign_in(password=password)
 
-    accounts.clear_pending_login(account)
+    account.pending_login_file.unlink(missing_ok=True)
     return _authorized(account, user, app_name, "code")
 
 

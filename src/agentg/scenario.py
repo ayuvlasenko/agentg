@@ -9,8 +9,8 @@ from telethon import TelegramClient, utils
 from telethon.tl import types
 
 from agentg import actions, content, log, membership, messages
-from agentg.accounts import LOCAL_NAME
 from agentg.actions import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
+from agentg.config import LOCAL_NAME
 from agentg.content import is_count, is_text
 from agentg.dialogs import resolve_peer
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file

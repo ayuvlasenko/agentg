@@ -8,7 +8,7 @@ import pytest
 from telethon import errors
 from telethon.tl import types
 
-from agentg import accounts, log, login
+from agentg import accounts, apps, log, login, paths
 from agentg.accounts import Account
 from agentg.errors import AgentgError, NotAuthorized
 from agentg.login import qr_login
@@ -96,7 +96,7 @@ def test_login_into_a_session_that_is_already_logged_in_is_logged_with_its_user(
     result = asyncio.run(login.send_code(LoggedInClient(), Account("alice"), "main", "+10000000007"))
 
     assert result["status"] == "authorized"
-    assert "event=authorized account=alice user_id=7 method=session" in log.log_file().read_text()
+    assert "event=authorized account=alice user_id=7 method=session" in paths.log_file().read_text()
 
 
 def test_expired_qr_codes_are_replaced_until_one_is_scanned():
@@ -127,8 +127,8 @@ def test_scanned_qr_on_an_account_with_two_step_verification_uses_the_password()
 
 
 def test_scanned_qr_that_waits_for_the_password_keeps_its_app_for_the_password_step():
-    accounts.add_app("main", 1, "main-hash")
-    accounts.add_app("second", 2, "second-hash")
+    apps.add_app("main", 1, "main-hash")
+    apps.add_app("second", 2, "second-hash")
     client = FakeClient(FakeQR(errors.SessionPasswordNeededError(request=None)))
 
     with pytest.raises(NotAuthorized):
@@ -144,20 +144,20 @@ class AppRemovingQR(FakeQR):
 
     async def wait(self):
         try:
-            accounts.remove_app("main")
+            apps.remove_app("main")
         except AgentgError as error:
             self.removal = error.code
         return await super().wait()
 
 
 def test_the_app_of_a_qr_login_cannot_be_removed_while_the_code_is_shown():
-    accounts.add_app("main", 1, "main-hash")
+    apps.add_app("main", 1, "main-hash")
     qr = AppRemovingQR()
 
     asyncio.run(qr_login(FakeClient(qr), Account("john"), "main", None))
 
     assert qr.removal == "app_in_use"
-    assert [app["name"] for app in accounts.list_apps()] == ["main"]
+    assert [app["name"] for app in apps.list_apps()] == ["main"]
 
 
 def test_missing_password_without_a_terminal_says_how_to_pass_it():

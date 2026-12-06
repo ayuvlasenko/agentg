@@ -6,7 +6,7 @@ from pathlib import Path
 from click.testing import CliRunner
 from telethon.tl import types
 
-from agentg import accounts, downloads
+from agentg import accounts, downloads, paths
 from agentg import cli as cli_module
 from agentg.accounts import Account
 from agentg.cli import cli
@@ -66,7 +66,7 @@ def test_file_goes_to_the_downloads_folder_by_default(monkeypatch):
 
     payload = json.loads(stdout)
     assert exit_code == 0
-    assert payload["path"] == str(accounts.downloads_dir() / "report.pdf")
+    assert payload["path"] == str(paths.downloads_dir() / "report.pdf")
     assert payload["message_id"] == 5
     assert payload["media"] == {
         "type": "document",
