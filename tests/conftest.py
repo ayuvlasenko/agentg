@@ -1,4 +1,7 @@
 import logging
+import os
+import select
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -8,6 +11,16 @@ from telethon.tl.custom import Message
 
 BOT_ID = 500
 SENT_AT = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+
+
+def read_until(descriptor: int, marker: bytes, timeout: float) -> bytes:
+    output = b""
+    deadline = time.monotonic() + timeout
+    while marker not in output and time.monotonic() < deadline:
+        ready, _, _ = select.select([descriptor], [], [], 0.1)
+        if ready:
+            output += os.read(descriptor, 1024)
+    return output
 
 
 @pytest.fixture(autouse=True)

@@ -31,7 +31,7 @@ from agentg.actions import (
 from agentg.dialogs import Position, dialog_page, parse_cursor, resolve_peer
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file
 from agentg.errors import AgentgError, OutcomeFailed, describe_error
-from agentg.login import interactive_login, qr_login, send_code, sign_in
+from agentg.login import ask, interactive_login, qr_login, send_code, sign_in
 from agentg.serialize import (
     json_default,
     serialize_entity,
@@ -43,6 +43,7 @@ from agentg.watch import CLOSING_LOOK_SECONDS
 
 NEGATIVE_NUMBER = re.compile(r"-\d+(\.\d+)?")
 HOMEBREW_SKILL = Path("share", "agentg", "skill")
+API_ID = click.IntRange(1, 2**31 - 1)
 
 
 class PeerCommand(click.Command):
@@ -430,13 +431,28 @@ def app() -> None:
 @app.command(
     name="add",
     help="Store the api_id and api_hash of a Telegram app under a name. The first app becomes the "
-    "default one, which new accounts log in through.",
+    "default one, which new accounts log in through. On a terminal it prompts for the ones not passed, "
+    "the api_hash without echo, which keeps it out of the shell history. Without a terminal both "
+    "options are required.",
 )
 @click.argument("name")
-@click.option("--api-id", type=click.IntRange(1, 2**31 - 1), required=True)
-@click.option("--api-hash", required=True)
-def app_add(name: str, api_id: int, api_hash: str) -> None:
-    handle(lambda: accounts.add_app(name, api_id, api_hash))
+@click.option("--api-id", type=API_ID)
+@click.option("--api-hash")
+def app_add(name: str, api_id: int | None, api_hash: str | None) -> None:
+    if not sys.stdin.isatty():
+        for value, option in ((api_id, "--api-id"), (api_hash, "--api-hash")):
+            if value is None:
+                raise click.UsageError(f"Missing option '{option}'.")
+
+    def action() -> dict:
+        accounts.check_new_app_name(name)
+        return accounts.add_app(
+            name,
+            ask("api_id", value_type=API_ID) if api_id is None else api_id,
+            ask("api_hash", hide_input=True) if api_hash is None else api_hash,
+        )
+
+    handle(action)
 
 
 @app.command(

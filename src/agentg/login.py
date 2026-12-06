@@ -134,9 +134,9 @@ def _authorized(account: Account, user: types.User, app_name: str, method: str) 
     return {"status": "authorized", "account": account.name, "user": serialize_entity(user)}
 
 
-def ask(question: str, hide_input: bool = False) -> str:
+def ask(question: str, hide_input: bool = False, value_type: click.ParamType | None = None):
     with interruptible():
-        return click.prompt(question, hide_input=hide_input, err=True)
+        return click.prompt(question, hide_input=hide_input, type=value_type, err=True)
 
 
 @contextmanager
