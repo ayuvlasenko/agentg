@@ -4,7 +4,7 @@ from telethon import TelegramClient
 from telethon.tl import types
 from telethon.tl.custom import Message, MessageButton
 
-from agentg.errors import AgentgError, option
+from agentg.errors import AgentgError, option_name
 from agentg.serialize import serialize_button
 from agentg.watch import SNAPSHOT_SIZE
 
@@ -92,7 +92,7 @@ def find_button(rows: list[list[MessageButton]], selector: ButtonSelector) -> Me
         positions = [[row, column] for row, column, _ in matches]
         raise AgentgError(
             "button_ambiguous",
-            f"Several buttons match. Give the position of one with {option('pos')}",
+            f"Several buttons match. Give the position of one with {option_name('pos')}",
             positions=positions,
         )
     return _clickable(matches[0][2])

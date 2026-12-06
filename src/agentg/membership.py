@@ -5,7 +5,7 @@ from datetime import datetime
 from telethon import TelegramClient, errors, utils
 from telethon.tl import functions, types
 
-from agentg.errors import AgentgError, option
+from agentg.errors import AgentgError, option_name
 from agentg.peers import parse_peer, resolve_peer
 from agentg.reaction import Waiting, observe, wait_for
 from agentg.serialize import serialize_chat, serialize_entity, without_none
@@ -72,7 +72,7 @@ async def join_chat(client: TelegramClient, target: str | int, waiting: Waiting 
         raise AgentgError(
             "not_joined",
             f"Telegram did not join the chat yet: {NOT_JOINED[joined.payload['membership']]}. Name the "
-            f"chat where the reaction comes, such as the bot's private chat, with {option('watch')}",
+            f"chat where the reaction comes, such as the bot's private chat, with {option_name('watch')}",
             **joined.payload,
         )
 
@@ -193,7 +193,7 @@ async def add_member(
     if start is not None and not getattr(await client.get_entity(user), "bot", False):
         raise AgentgError(
             "not_a_bot",
-            f"{option('start')} starts a bot, and this member is not one. Nobody was added",
+            f"{option_name('start')} starts a bot, and this member is not one. Nobody was added",
         )
 
     async def act() -> dict:

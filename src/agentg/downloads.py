@@ -6,7 +6,7 @@ from telethon import TelegramClient
 from telethon.tl.custom import Message
 
 from agentg import messages
-from agentg.errors import AgentgError, option
+from agentg.errors import AgentgError, option_name
 from agentg.paths import downloads_dir
 from agentg.serialize import has_file
 
@@ -30,7 +30,8 @@ async def save_file(client: TelegramClient, message: Message, out: Path | None, 
         except TimeoutError:
             raise AgentgError(
                 "download_timeout",
-                f"The file did not download within {timeout:g} seconds. Allow more with {option('timeout')}",
+                f"The file did not download within {timeout:g} seconds. "
+                f"Allow more with {option_name('timeout')}",
                 size=message.file.size,
             ) from None
         return saved.replace(_taken_free_path(folder / saved.name) if into_folder else out).resolve()

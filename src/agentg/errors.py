@@ -28,7 +28,7 @@ REVOKED_SESSION_ERRORS = (
 )
 
 
-def option(name: str) -> str:
+def option_name(name: str) -> str:
     return f'--{name.replace("_", "-")} ("{name}" in a scenario)'
 
 

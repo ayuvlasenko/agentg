@@ -7,7 +7,7 @@ from telethon import TelegramClient
 from telethon.tl.custom import Message
 
 from agentg import log
-from agentg.errors import AgentgError, option
+from agentg.errors import AgentgError, option_name
 from agentg.serialize import serialize_message
 from agentg.watch import (
     SNAPSHOT_SIZE,
@@ -156,7 +156,7 @@ async def collect(
         raise AgentgError(
             "history_not_read",
             "Telegram did not return the chat's messages in time, so the silence is unchecked. Run it "
-            f"again, with a longer {option('timeout')} when a long backlog is to be read",
+            f"again, with a longer {option_name('timeout')} when a long backlog is to be read",
         )
     if waiting.expect_silence:
         status = "expectation_failed" if reacted else "ok"

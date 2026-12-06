@@ -10,7 +10,7 @@ from telethon.tl.custom import Message, MessageButton
 
 from agentg import log, miniapps
 from agentg.buttons import ButtonSelector, locate_button
-from agentg.errors import AgentgError, option
+from agentg.errors import AgentgError, option_name
 from agentg.reaction import Waiting, acted_and_counted, collect, other_chat
 from agentg.serialize import serialize_button, serialize_callback_answer, serialize_message
 from agentg.watch import SNAPSHOT_SIZE, ChatSignals, Snapshot, snapshot_of, standing_if_given, take_snapshot
@@ -213,7 +213,7 @@ def _check_options(button: MessageButton, requested: RequestedData) -> None:
         if given[name] and not isinstance(button.button.type, kind):
             raise AgentgError(
                 "option_not_for_button",
-                f"{option(name)} goes with another type of button than this one",
+                f"{option_name(name)} goes with another type of button than this one",
                 button=serialize_button(button.button),
             )
 
@@ -223,19 +223,21 @@ def _check_sharing(button: MessageButton, requested: RequestedData) -> None:
     if isinstance(kind, types.ButtonTypeRequestPeer) and not requested.chosen:
         raise AgentgError(
             "choice_required",
-            f"This button asks to choose a user or a chat for the bot. Name each one with {option('choose')}",
+            "This button asks to choose a user or a chat for the bot. "
+            f"Name each one with {option_name('choose')}",
             button=serialize_button(button.button),
         )
     if isinstance(kind, types.ButtonTypeRequestPhone) and not requested.share_phone:
         raise AgentgError(
             "share_phone_required",
-            f"This button sends the account's phone number to the bot. Allow it with {option('share_phone')}",
+            "This button sends the account's phone number to the bot. "
+            f"Allow it with {option_name('share_phone')}",
             button=serialize_button(button.button),
         )
     if isinstance(kind, types.ButtonTypeRequestGeoLocation) and requested.location is None:
         raise AgentgError(
             "location_required",
-            f"This button sends a location. Give its latitude and longitude with {option('location')}",
+            f"This button sends a location. Give its latitude and longitude with {option_name('location')}",
             button=serialize_button(button.button),
         )
 
