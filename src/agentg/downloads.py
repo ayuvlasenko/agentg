@@ -11,12 +11,13 @@ from agentg.paths import downloads_dir
 from agentg.serialize import has_file
 
 DOWNLOAD_TIMEOUT = 300.0
+WITH_FILE = messages.Wanted(
+    has_file, "no_file", when_newest="has a file", when_named="has no file to download"
+)
 
 
 async def message_with_file(client: TelegramClient, peer, message_id: int | None) -> Message:
-    return await messages.target(
-        client, peer, message_id, has_file, "no_file", "has a file", "has no file to download"
-    )
+    return await messages.target(client, peer, message_id, WITH_FILE)
 
 
 async def save_file(client: TelegramClient, message: Message, out: Path | None, timeout: float) -> Path:
