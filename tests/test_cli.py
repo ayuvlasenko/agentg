@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -847,3 +849,21 @@ def test_ban_asks_telegram_whose_usernames_the_chat_and_the_member_have_now(monk
 
     assert (exit_code, json.loads(stdout)) == (0, {"banned": True})
     assert banned == [(types.InputPeerChannel(2, 2), types.InputPeerUser(8, 8))]
+
+
+def test_files_and_folders_agentg_creates_are_closed_to_other_users(
+    tmp_path, monkeypatch, detached_log_handlers
+):
+    monkeypatch.setattr(sys, "argv", ["agentg", "app", "add", "work", "--api-id", "1", "--api-hash", "abc"])
+    umask_of_the_shell = os.umask(0o022)
+
+    try:
+        with pytest.raises(SystemExit):
+            cli_module.main()
+    finally:
+        os.umask(umask_of_the_shell)
+
+    created = list(tmp_path.rglob("*"))
+    modes = {(path.is_dir(), stat.S_IMODE(path.stat().st_mode)) for path in created}
+    assert {path.name for path in created} >= {"config.json", "agentg.log"}
+    assert modes == {(True, 0o700), (False, 0o600)}

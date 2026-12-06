@@ -26,6 +26,7 @@ def detached_log_handlers():
     logging.captureWarnings(False)
     for name in ("agentg", "telethon", "py.warnings"):
         logger = logging.getLogger(name)
+        logger.propagate = True
         for handler in list(logger.handlers):
             logger.removeHandler(handler)
             handler.close()
