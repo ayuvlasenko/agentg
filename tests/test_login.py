@@ -232,6 +232,17 @@ def test_expired_qr_codes_are_replaced_until_one_is_scanned():
     }
 
 
+def test_a_qr_code_nobody_scanned_leaves_no_account():
+    apps.add_app("main", 1, "main-hash")
+    qr = FakeQR(*[TimeoutError()] * login.QR_ATTEMPTS)
+
+    with pytest.raises(AgentgError) as expired:
+        asyncio.run(qr_login(LoginSession(FakeClient(qr), Account("john"), "main", False), None))
+
+    assert expired.value.code == "qr_expired"
+    assert accounts.list_accounts() == []
+
+
 def test_scanned_qr_on_an_account_with_two_step_verification_uses_the_password():
     apps.add_app("main", 1, "main-hash")
     client = FakeClient(FakeQR(errors.SessionPasswordNeededError(request=None)))

@@ -85,19 +85,23 @@ async def interactive_login(login: LoginSession, phone: str | None) -> dict:
 
 async def qr_login(login: LoginSession, password: str | None) -> dict:
     qr = await login.client.qr_login()
-    accounts.record_app(login.account, login.app_name)
+    with accounts.app_reserved(login.account, login.app_name):
+        user = await _wait_for_scan(login, qr)
+    if user is None:
+        return await sign_in(login, None, password or ask_password(login.account))
+    return _authorized(login, user, "qr")
+
+
+async def _wait_for_scan(login: LoginSession, qr) -> types.User | None:
     for attempt in range(1, QR_ATTEMPTS + 1):
         log.note("qr_shown", account=login.account.name, attempt=attempt)
         show_qr(qr.url, attempt)
         try:
-            user = await qr.wait()
+            return await qr.wait()
         except TimeoutError:
             await qr.recreate()
-            continue
         except errors.SessionPasswordNeededError:
-            return await sign_in(login, None, password or ask_password(login.account))
-
-        return _authorized(login, user, "qr")
+            return None
 
     raise AgentgError(
         "qr_expired", f"Nobody scanned the QR code. Run again: agentg login {login.account.name} --qr"
