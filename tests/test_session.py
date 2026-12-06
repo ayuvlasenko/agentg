@@ -93,8 +93,8 @@ def test_login_without_an_app_takes_the_one_a_concurrent_login_recorded(monkeypa
     accounts.record_user(alice, types.User(id=1), "second")
 
     async def connect():
-        async with open_login(alice, None) as (_, app):
-            return app
+        async with open_login(alice, None) as login:
+            return login.app_name
 
     app = asyncio.run(connect())
 
@@ -256,3 +256,58 @@ def test_session_from_another_machine_is_detected():
 
     account.binding_file.write_text(json.dumps({"machine_id": "other", "hostname": "macbook"}))
     assert session.session_origin(account) == "macbook"
+
+
+class LogOutClient(RecordingClient):
+    def __init__(self, confirmed: bool, session_path, api_id, api_hash, **options):
+        self.confirmed = confirmed
+
+    async def log_out(self):
+        return self.confirmed
+
+
+def logged_in_account_that_logs_out(monkeypatch, confirmed: bool) -> Account:
+    alice = logged_in_account(monkeypatch, errors.AuthKeyUnregisteredError(request=None))
+    monkeypatch.setattr(session, "TelegramClient", partial(LogOutClient, confirmed))
+    return alice
+
+
+def test_failed_log_out_keeps_the_session_for_a_retry(monkeypatch):
+    alice = logged_in_account_that_logs_out(monkeypatch, confirmed=False)
+
+    with pytest.raises(AgentgError) as refused:
+        asyncio.run(session.remove_account(alice))
+
+    assert refused.value.code == "logout_failed"
+    assert alice.session_file.exists()
+    assert accounts.list_accounts()[0]["name"] == "alice"
+
+
+def test_confirmed_log_out_removes_the_account_but_keeps_its_lock_file(monkeypatch):
+    alice = logged_in_account_that_logs_out(monkeypatch, confirmed=True)
+
+    logged_out = asyncio.run(session.remove_account(alice))
+
+    assert logged_out is True
+    assert not alice.session_file.exists()
+    assert alice.lock_file.exists()
+    assert accounts.list_accounts() == []
+
+
+def test_removing_a_logged_out_session_deletes_it_without_logging_out(monkeypatch):
+    alice = logged_in_account(monkeypatch, errors.AuthKeyUnregisteredError(request=None))
+
+    logged_out = asyncio.run(session.remove_account(alice))
+
+    assert logged_out is False
+    assert not alice.session_file.exists()
+    assert accounts.list_accounts() == []
+
+
+def test_session_telegram_does_not_recognize_is_removed_without_a_log_out(monkeypatch):
+    alice = logged_in_account(monkeypatch, errors.AuthKeyNotFound())
+
+    logged_out = asyncio.run(session.remove_account(alice))
+
+    assert logged_out is False
+    assert not alice.session_file.exists()

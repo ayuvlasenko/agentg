@@ -6,11 +6,11 @@ import re
 import sys
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 import click
-from telethon import TelegramClient, errors
+from telethon import TelegramClient
 from telethon.tl import types
 
 from agentg import (
@@ -42,14 +42,15 @@ from agentg.actions import (
 from agentg.dialogs import Position, dialog_page, parse_cursor, resolve_peer
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file
 from agentg.errors import AgentgError, OutcomeFailed, describe_error
-from agentg.login import ask, interactive_login, qr_login, send_code, sign_in
+from agentg.login import log_in
 from agentg.serialize import (
     json_default,
     serialize_entity,
     serialize_media,
     without_none,
 )
-from agentg.session import is_authorized, open_client, open_login, session_origin
+from agentg.session import open_client, remove_account
+from agentg.terminal import ask
 from agentg.watch import CLOSING_LOOK_SECONDS
 
 NEGATIVE_NUMBER = re.compile(r"-\d+(\.\d+)?")
@@ -278,19 +279,6 @@ def with_client(account: Account, work: Callable[[TelegramClient], Awaitable[dic
     async def session() -> dict:
         async with open_client(account, **options) as client:
             return await work(client)
-
-    return asyncio.run(session())
-
-
-def with_login(
-    account: Account,
-    requested_app: str | None,
-    step: Callable[[TelegramClient, str], Awaitable[dict]],
-    **options,
-) -> dict:
-    async def session() -> dict:
-        async with open_login(account, requested_app, **options) as (client, app):
-            return await step(client, app)
 
     return asyncio.run(session())
 
@@ -535,34 +523,7 @@ def login(
             raise AgentgError("phone_required", "Pass --phone to send the login code.")
 
         accounts.login_app(account, requested_app)
-        if qr:
-            return with_login(
-                account,
-                requested_app,
-                lambda client, app: qr_login(client, account, app, password),
-                reset_if_unauthorized=True,
-                receive_updates=True,
-            )
-
-        if code or password:
-            return with_login(
-                account, requested_app, lambda client, app: sign_in(client, account, app, code, password)
-            )
-
-        if sys.stdin.isatty():
-            return with_login(
-                account,
-                requested_app,
-                lambda client, app: interactive_login(client, account, app, phone),
-                reset_if_unauthorized=True,
-            )
-
-        return with_login(
-            account,
-            requested_app,
-            lambda client, app: send_code(client, account, app, phone),
-            reset_if_unauthorized=True,
-        )
+        return asyncio.run(log_in(account, requested_app, phone=phone, code=code, password=password, qr=qr))
 
     handle(action)
 
@@ -602,26 +563,8 @@ def account_default(name: str) -> None:
 )
 @click.argument("name")
 def account_remove(name: str) -> None:
-    async def log_out(client: TelegramClient) -> dict:
-        if not await is_authorized(client):
-            return {"logged_out": False}
-        if not await client.log_out():
-            raise AgentgError(
-                "logout_failed",
-                "Telegram did not confirm the log out. The session is kept, so the removal can be retried.",
-            )
-        return {"logged_out": True}
-
     def action() -> dict:
-        account = accounts.resolve_account(name)
-        with locks.locked(account):
-            logged_out = False
-            if account.session_file.exists() and session_origin(account) is None:
-                with suppress(errors.AuthKeyNotFound):
-                    logged_out = with_client(account, log_out, require_auth=False, take_lock=False)[
-                        "logged_out"
-                    ]
-            accounts.forget_account(account)
+        logged_out = asyncio.run(remove_account(accounts.resolve_account(name)))
         return {"removed": name, "logged_out": logged_out}
 
     handle(action)

@@ -11,11 +11,12 @@ from click.testing import CliRunner
 from telethon import errors, utils
 from telethon.tl import types
 
-from agentg import accounts, apps, locks, paths, session
+from agentg import accounts, apps, locks, login, paths
 from agentg import cli as cli_module
 from agentg.accounts import Account
 from agentg.cli import cli
 from agentg.errors import AgentgError
+from agentg.session import LoginSession
 from tests.conftest import AnswersByName, make_message, read_until
 
 
@@ -75,9 +76,6 @@ def test_command_without_any_account_explains_how_to_log_in():
 
 
 class CodeRefusingClient:
-    async def __call__(self, request):
-        raise errors.AuthKeyUnregisteredError(request=request)
-
     async def send_code_request(self, phone):
         raise errors.PhoneNumberInvalidError(request=None)
 
@@ -88,9 +86,10 @@ def test_failed_first_login_step_leaves_no_account_and_passes_on_the_requested_a
     @asynccontextmanager
     async def fake_open_login(account, requested_app, **options):
         apps_requested.append(requested_app)
-        yield CodeRefusingClient(), accounts.login_app(account, requested_app)
+        app_name = accounts.login_app(account, requested_app)
+        yield LoginSession(CodeRefusingClient(), account, app_name, authorized=False)
 
-    monkeypatch.setattr(cli_module, "open_login", fake_open_login)
+    monkeypatch.setattr(login, "open_login", fake_open_login)
     add_app("main", "123")
     add_app("second", "456")
 
@@ -272,71 +271,6 @@ def test_add_member_refuses_a_start_parameter_telegram_would_not_take():
     assert exit_code == 2
     assert stdout == ""
     assert "--start" in stderr
-
-
-class LogOutClient:
-    def __init__(self, confirmed: bool):
-        self.confirmed = confirmed
-
-    async def __call__(self, request):
-        return None
-
-    async def log_out(self):
-        return self.confirmed
-
-
-def remove_with_log_out(monkeypatch, confirmed: bool):
-    @asynccontextmanager
-    async def fake_open_client(account, **options):
-        assert options["take_lock"] is False
-        yield LogOutClient(confirmed)
-
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    account = Account("alice")
-    accounts.record_user(account, types.User(id=1), "main")
-    paths.sessions_dir().mkdir(parents=True)
-    account.session_file.write_text("session")
-    session.bind_session(account)
-    return account, invoke("account", "remove", "alice")
-
-
-def test_failed_log_out_keeps_the_session_for_a_retry(monkeypatch):
-    account, (exit_code, _, stderr) = remove_with_log_out(monkeypatch, confirmed=False)
-
-    assert exit_code == 1
-    assert json.loads(stderr)["error"] == "logout_failed"
-    assert account.session_file.exists()
-    assert accounts.list_accounts()[0]["name"] == "alice"
-
-
-def test_confirmed_log_out_removes_the_account_but_keeps_its_lock_file(monkeypatch):
-    account, (exit_code, stdout, _) = remove_with_log_out(monkeypatch, confirmed=True)
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"removed": "alice", "logged_out": True}
-    assert not account.session_file.exists()
-    assert account.lock_file.exists()
-    assert accounts.list_accounts() == []
-
-
-def test_session_telegram_does_not_recognize_is_removed_without_a_log_out(monkeypatch):
-    @asynccontextmanager
-    async def unrecognized(account, **options):
-        raise errors.AuthKeyNotFound
-        yield
-
-    monkeypatch.setattr(cli_module, "open_client", unrecognized)
-    account = Account("alice")
-    accounts.record_user(account, types.User(id=1), "main")
-    paths.sessions_dir().mkdir(parents=True)
-    account.session_file.write_text("session")
-    session.bind_session(account)
-
-    exit_code, stdout, _ = invoke("account", "remove", "alice")
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"removed": "alice", "logged_out": False}
-    assert not account.session_file.exists()
 
 
 def test_leave_refuses_an_expectation_without_a_chat_to_watch():
