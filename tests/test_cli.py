@@ -1,5 +1,6 @@
 import json
 import os
+import pty
 import shutil
 import stat
 import sys
@@ -16,7 +17,7 @@ from agentg import cli as cli_module
 from agentg.accounts import Account
 from agentg.cli import cli
 from agentg.errors import AgentgError
-from tests.conftest import AnswersByName, make_message
+from tests.conftest import AnswersByName, make_message, read_until
 
 
 def invoke(*args: str, input: str | None = None):
@@ -110,6 +111,64 @@ def test_api_id_beyond_what_telegram_accepts_is_refused():
     assert exit_code == 2
     assert "--api-id" in stderr
     assert accounts.list_apps() == []
+
+
+@pytest.mark.parametrize(
+    ("given", "missing"), [(["--api-hash", "abc"], "--api-id"), (["--api-id", "123"], "--api-hash")]
+)
+def test_app_add_without_terminal_needs_both_options(given, missing):
+    exit_code, _, stderr = invoke("app", "add", "main", *given)
+
+    assert exit_code == 2
+    assert f"Missing option '{missing}'" in stderr
+    assert accounts.list_apps() == []
+
+
+def run_in_terminal(*args: str) -> tuple[int, int]:
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.execv(sys.executable, [sys.executable, "-c", "from agentg.cli import main; main()", *args])
+    return pid, terminal
+
+
+def exit_code_of(pid: int) -> int:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        finished, status = os.waitpid(pid, os.WNOHANG)
+        if finished:
+            return os.waitstatus_to_exitcode(status)
+        time.sleep(0.05)
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    raise AssertionError("agentg did not exit")
+
+
+def test_app_add_on_a_terminal_prompts_for_the_credentials_and_hides_the_hash():
+    pid, terminal = run_in_terminal("app", "add", "main")
+
+    assert b"api_id:" in read_until(terminal, b"api_id:", timeout=10)
+    os.write(terminal, b"0\n")
+    assert b"api_id:" in read_until(terminal, b"api_id:", timeout=5)
+    os.write(terminal, b"123\n")
+    assert b"api_hash:" in read_until(terminal, b"api_hash:", timeout=5)
+    os.write(terminal, b"0123abcd\n")
+    output = read_until(terminal, b"}", timeout=5)
+
+    assert exit_code_of(pid) == 0
+    assert b"0123abcd" not in output
+    assert json.loads(output[output.index(b"{") :]) == {"app": "main", "api_id": 123, "default": True}
+    assert accounts.app_credentials("main") == accounts.App(123, "0123abcd")
+
+
+def test_app_add_on_a_terminal_refuses_a_taken_name_before_prompting():
+    add_app("main")
+    pid, terminal = run_in_terminal("app", "add", "main", "--api-id", "456")
+
+    output = read_until(terminal, b"}", timeout=10)
+
+    assert exit_code_of(pid) == 1
+    assert b"api_hash:" not in output
+    assert json.loads(output[output.index(b"{") :])["error"] == "app_exists"
 
 
 def test_login_without_terminal_needs_a_phone():

@@ -49,10 +49,10 @@ agentg runs on Linux and macOS. It installs with [Homebrew](https://brew.sh), [m
    agentg skill install
    ```
 
-2. Create an app at https://my.telegram.org (API development tools) and store it:
+2. Create an app at https://my.telegram.org (API development tools) and store it. The command prompts for the `api_id` and the `api_hash`, and keeps the hash off the screen and out of the shell history:
 
    ```bash
-   agentg app add main --api-id 123456 --api-hash 0123456789abcdef0123456789abcdef
+   agentg app add main
    ```
 
 3. Log an account in, and scan the QR code in Telegram on another device where the account is logged in: Settings → Devices → Link Desktop Device.
@@ -180,7 +180,7 @@ An app is the `api_id` and `api_hash` pair from https://my.telegram.org. One app
 
 | Command | What it does |
 | --- | --- |
-| `app add <name> --api-id <id> --api-hash <hash>` | Stores an app. The first one becomes the default |
+| `app add <name> [--api-id <id>] [--api-hash <hash>]` | Stores an app, prompting on a terminal for what is not passed. The first one becomes the default |
 | `app list` | Lists the apps, the default one and the accounts of each, never the `api_hash` |
 | `app default <name>` | Makes an app the default one for new accounts |
 | `app remove <name>` | Forgets an app that no account uses |

@@ -100,19 +100,27 @@ def editing_config() -> Iterator[dict]:
 
 
 def add_app(name: str, api_id: int, api_hash: str) -> dict:
-    _check_local_name(name, "app")
     with editing_config() as config:
-        if name in config["apps"]:
-            users = _accounts_using(config, name)
-            removal = f"remove its accounts ({', '.join(users)}), then " if users else ""
-            raise AgentgError(
-                "app_exists",
-                f"App {name!r} already exists. To replace it, {removal}run: agentg app remove {name}",
-                accounts=users,
-            )
+        _refuse_taken_app_name(config, name)
         config["apps"][name] = {"api_id": api_id, "api_hash": api_hash}
         config["default_app"] = config["default_app"] or name
         return {"app": name, "api_id": api_id, "default": config["default_app"] == name}
+
+
+def check_new_app_name(name: str) -> None:
+    _refuse_taken_app_name(load_config(), name)
+
+
+def _refuse_taken_app_name(config: dict, name: str) -> None:
+    _check_local_name(name, "app")
+    if name in config["apps"]:
+        users = _accounts_using(config, name)
+        removal = f"remove its accounts ({', '.join(users)}), then " if users else ""
+        raise AgentgError(
+            "app_exists",
+            f"App {name!r} already exists. To replace it, {removal}run: agentg app remove {name}",
+            accounts=users,
+        )
 
 
 def list_apps() -> list[dict]:

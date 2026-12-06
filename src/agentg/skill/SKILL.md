@@ -293,7 +293,7 @@ The lock exists because Telegram revokes a session that two clients use at the s
 
 ## Setup
 
-**App credentials.** Error `no_app` means agentg has no Telegram app. The user creates one at https://my.telegram.org and gives you `api_id` and `api_hash`; run `agentg app add main --api-id <id> --api-hash <hash>`.
+**App credentials.** Error `no_app` means agentg has no Telegram app. The user creates one at https://my.telegram.org. Ask them to run `agentg app add main` in a terminal, which prompts for the `api_id` and the `api_hash` and keeps the hash out of the chat. When they give you both instead, run `agentg app add main --api-id <id> --api-hash <hash>`; without a terminal the command does not prompt.
 
 **Several apps.** `agentg app list` shows the stored apps and the accounts of each. A new account logs in through the default app, or through the one `agentg login <name> --app <app>` names, and every later command of that account connects through it. Error `app_mismatch` means agentg already knows the account with another app: a login code was sent, a QR code shown or a login done through it; moving it means `agentg account remove`, which logs the account out, and logging in again needs the user.
 

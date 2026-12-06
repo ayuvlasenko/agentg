@@ -1,7 +1,6 @@
 import asyncio
 import os
 import pty
-import select
 import sys
 import time
 
@@ -13,6 +12,7 @@ from agentg import accounts, log, login
 from agentg.accounts import Account
 from agentg.errors import AgentgError, NotAuthorized
 from agentg.login import qr_login
+from tests.conftest import read_until
 
 PROMPT_IN_EVENT_LOOP = """
 import asyncio
@@ -23,16 +23,6 @@ async def main():
 
 asyncio.run(main())
 """
-
-
-def read_until(descriptor: int, marker: bytes, timeout: float) -> bytes:
-    output = b""
-    deadline = time.monotonic() + timeout
-    while marker not in output and time.monotonic() < deadline:
-        ready, _, _ = select.select([descriptor], [], [], 0.1)
-        if ready:
-            output += os.read(descriptor, 1024)
-    return output
 
 
 def test_first_ctrl_c_stops_a_prompt_inside_the_event_loop():

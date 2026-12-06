@@ -157,11 +157,13 @@ Commands:
 Usage: agentg app add [OPTIONS] NAME
 
   Store the api_id and api_hash of a Telegram app under a name. The first app becomes the default
-  one, which new accounts log in through.
+  one, which new accounts log in through. On a terminal it prompts for the ones not passed, the
+  api_hash without echo, which keeps it out of the shell history. Without a terminal both options
+  are required.
 
 Options:
-  --api-id INTEGER RANGE  [1<=x<=2147483647; required]
-  --api-hash TEXT         [required]
+  --api-id INTEGER RANGE  [1<=x<=2147483647]
+  --api-hash TEXT
   --help                  Show this message and exit.
 ```
 
