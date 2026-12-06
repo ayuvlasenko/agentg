@@ -3,12 +3,10 @@ import json
 import math
 import os
 import re
-import shutil
 import sys
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, suppress
-from importlib import resources
 from pathlib import Path
 
 import click
@@ -27,6 +25,7 @@ from agentg import (
     miniapps,
     sandbox,
     scenario,
+    skills,
 )
 from agentg.accounts import Account
 from agentg.actions import (
@@ -54,7 +53,6 @@ from agentg.session import is_authorized, open_client, open_login, session_origi
 from agentg.watch import CLOSING_LOOK_SECONDS
 
 NEGATIVE_NUMBER = re.compile(r"-\d+(\.\d+)?")
-HOMEBREW_SKILL = Path("share", "agentg", "skill")
 API_ID = click.IntRange(1, 2**31 - 1)
 
 
@@ -581,7 +579,7 @@ def account() -> None:
 )
 def account_list() -> None:
     def action() -> dict:
-        outdated = outdated_skills()
+        outdated = skills.outdated()
         return {"accounts": accounts.list_accounts()} | ({"skill_outdated": outdated} if outdated else {})
 
     handle(action)
@@ -1700,12 +1698,7 @@ def skill() -> None:
 )
 @skills_dir_option
 def skill_install(skills_dir: Path) -> None:
-    def action() -> dict:
-        target, formula_skill = install_skill(skills_dir.resolve() / "agentg")
-        accounts.record_skill_folder(target)
-        return {"installed": str(target)} | ({"linked_to": str(formula_skill)} if formula_skill else {})
-
-    handle(action)
+    handle(lambda: skills.install(skills_dir))
 
 
 @skill.command(
@@ -1716,15 +1709,7 @@ def skill_install(skills_dir: Path) -> None:
     "Run it after updating agentg, for example as the postinstall of agentg in mise.",
 )
 def skill_update() -> None:
-    def action() -> dict:
-        present = [
-            folder
-            for folder in accounts.skill_folders()
-            if folder.is_symlink() or (folder / "SKILL.md").is_file()
-        ]
-        return {"updated": [str(install_skill(folder)[0]) for folder in present]}
-
-    handle(action)
+    handle(skills.update)
 
 
 @skill.command(
@@ -1735,67 +1720,7 @@ def skill_update() -> None:
 )
 @skills_dir_option
 def skill_remove(skills_dir: Path) -> None:
-    def action() -> dict:
-        target = skills_dir.resolve() / "agentg"
-        installed = {target, target.resolve()} & set(accounts.skill_folders())
-        if not installed:
-            raise AgentgError("skill_not_installed", f"skill install did not put the skill into {target}")
-        delete_skill(target)
-        accounts.forget_skill_folders(installed)
-        return {"removed": str(target)}
-
-    handle(action)
-
-
-def homebrew_skill() -> Path | None:
-    keg = Path(sys.prefix).resolve().parent
-    if keg.parent.name != "agentg" or keg.parent.parent.name != "Cellar":
-        return None
-    formula_skill = keg.parents[2] / "opt" / "agentg" / HOMEBREW_SKILL
-    return formula_skill if formula_skill.resolve() == (keg / HOMEBREW_SKILL).resolve() else None
-
-
-def install_skill(target: Path) -> tuple[Path, Path | None]:
-    formula_skill = homebrew_skill()
-    if formula_skill:
-        link_skill(target, formula_skill)
-        return target, formula_skill
-    return copy_skill(target), None
-
-
-def link_skill(target: Path, formula_skill: Path) -> None:
-    delete_skill(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.symlink_to(formula_skill, target_is_directory=True)
-
-
-def delete_skill(target: Path) -> None:
-    if target.is_symlink():
-        target.unlink()
-    elif target.exists():
-        shutil.rmtree(target)
-
-
-def copy_skill(target: Path) -> Path:
-    if target.is_symlink() and (not target.exists() or target.resolve().match(f"*/{HOMEBREW_SKILL}")):
-        target.unlink()
-    target = target.resolve()
-    with resources.as_file(resources.files("agentg") / "skill") as source:
-        shutil.copytree(source, target, dirs_exist_ok=True)
-    return target
-
-
-def outdated_skills() -> list[str]:
-    files = (resources.files("agentg") / "skill").iterdir()
-    bundled = {file.name: file.read_text() for file in files if file.is_file()}
-    installed = [folder for folder in accounts.skill_folders() if (folder / "SKILL.md").is_file()]
-    return [str(folder) for folder in installed if _differs(folder, bundled)]
-
-
-def _differs(folder: Path, bundled: dict[str, str]) -> bool:
-    return any(
-        not (folder / name).is_file() or (folder / name).read_text() != text for name, text in bundled.items()
-    )
+    handle(lambda: skills.remove(skills_dir))
 
 
 def main() -> None:
