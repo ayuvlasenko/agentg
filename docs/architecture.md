@@ -98,9 +98,9 @@ The question the watch answers is "what did the other participants do after my a
 
 `observe()` starts `ChatSignals` before anything else, so no update is missed between the snapshot and the action. It then reads the snapshot, the ten newest messages, which tells what was already there. `ChatSignals.act_begins()` sets aside every update heard so far: those messages and deletions are marked as uncertain instead of being reported.
 
-The action and the request for the chat's position run concurrently. The position is Telegram's `pts`, the sequence number of the chat's updates. An update whose `pts` is at or below that position happened before the action, even when it arrives later. If Telegram does not answer within one second, the count is dropped: Telethon repeats a failed request only after a second or more, and a position counted after the bot replied would hide the reply.
+The action and the request for the chat's position run concurrently. The position is Telegram's `pts`, the sequence number of the chat's updates. An update whose `pts` is at or below that position is taken for one that happened before the action, even when it arrives later. If Telegram does not answer within one second, the count is dropped: Telethon repeats a failed request only after a second or more, and a position counted after the bot replied would hide the reply.
 
-When the action sends messages, their ids are tracked too. A message with an id between the snapshot's newest and the first message the action sent came before the action.
+Even an answer within the second can take in a fast reply that Telegram handled before it served the count. When the action sends messages, their ids therefore decide: a message with an id between the snapshot's newest and the first message the action sent came before the action, and an update about the sent message or any later one came after it, whatever its `pts`. An action that sends nothing new, such as pressing a callback button or editing a message, has only the count to go by: an edited message keeps its old id, which says nothing about when the edit happened.
 
 ### The watch loop
 

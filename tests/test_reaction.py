@@ -4,6 +4,7 @@ from functools import partial
 
 import pytest
 from telethon import errors
+from telethon.tl import types
 
 from agentg import clicks, messages, reaction
 from agentg import watch as watch_module
@@ -553,6 +554,85 @@ def test_message_that_came_before_the_action_and_is_told_of_after_it_is_not_its_
     )
 
     assert (payload["status"], payload["changes"]) == ("expectation_failed", [])
+
+
+class ReplyBeforeAnEditToldOfAfterIt(ChatWithItsListener):
+    def __init__(self):
+        super().__init__(make_message(5, "draft", out=True), make_message(10, "Hello"))
+        self.reply = make_message(11, "Menu")
+        self.read_already = False
+
+    async def get_messages(self, peer, **options):
+        read = await super().get_messages(peer, **options)
+        if not self.read_already:
+            self.read_already = True
+            self.tell(self.reply, self.pts + 1)
+        return read
+
+    async def edit_message(self, peer, message_id, text, **options):
+        await self.listener.on_message(told(self.reply, pts=self.pts))
+        edited = make_message(message_id, text, out=True, edit_date=SENT_AT)
+        self.put(edited)
+        return edited
+
+
+def test_message_that_came_before_an_edit_and_is_told_of_after_it_is_not_its_reaction(monkeypatch):
+    monkeypatch.setattr(reaction, "watch_changes", partial(reaction.watch_changes, poll_interval=0.02))
+    waiting = Waiting(timeout=0.5, settle=0.1, expect="Menu")
+
+    payload = asyncio.run(messages.edit_message(ReplyBeforeAnEditToldOfAfterIt(), "bot", 5, "final", waiting))
+
+    assert (payload["status"], payload["changes"]) == ("expectation_failed", [])
+
+
+class RepliedBeforeTheCountWasTaken(ChatWithItsListener):
+    def __init__(self):
+        super().__init__(make_message(10, "Hello"))
+
+    async def send_message(self, peer, text, **options):
+        sent = make_message(11, text, out=True)
+        self.put(sent)
+        reply = make_message(12, "Menu")
+        self.tell(reply, self.pts + 1)
+        await self.listener.on_message(told(reply, pts=self.pts))
+        return sent
+
+
+def test_reply_after_a_sent_message_counts_though_the_count_of_the_chat_already_held_it(monkeypatch):
+    monkeypatch.setattr(reaction, "watch_changes", partial(reaction.watch_changes, poll_interval=0.02))
+    waiting = Waiting(timeout=0.5, settle=0.1, expect="Menu")
+
+    payload = asyncio.run(
+        messages.send_message(RepliedBeforeTheCountWasTaken(), "bot", {"text": "/start"}, waiting)
+    )
+
+    assert payload["status"] == "ok"
+    assert [(change["change"], change["id"]) for change in payload["changes"]] == [("new", 12)]
+
+
+class CommandDeletedBeforeTheCountWasTaken(ChatWithItsListener):
+    def __init__(self):
+        super().__init__(make_message(10, "Hello"))
+
+    async def send_message(self, peer, text, **options):
+        sent = make_message(11, text, out=True)
+        self.pts += 1
+        await self.listener.on_delete(types.UpdateDeleteMessages(messages=[11], pts=self.pts, pts_count=1))
+        return sent
+
+
+def test_deleting_the_sent_command_breaks_the_silence_though_the_count_of_the_chat_already_held_it(
+    monkeypatch,
+):
+    monkeypatch.setattr(reaction, "watch_changes", partial(reaction.watch_changes, poll_interval=0.02))
+    waiting = Waiting(timeout=0.5, settle=0.1, expect_silence=True)
+
+    payload = asyncio.run(
+        messages.send_message(CommandDeletedBeforeTheCountWasTaken(), "bot", {"text": "/admin"}, waiting)
+    )
+
+    assert payload["status"] == "expectation_failed"
+    assert payload["changes"] == [{"change": "deleted", "id": 11}]
 
 
 class CountsOnceTheRequestArrives(ChatWithItsListener):
