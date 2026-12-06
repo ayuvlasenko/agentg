@@ -8,8 +8,8 @@ from telethon import errors
 from telethon.tl import functions, types
 
 from agentg import accounts, members
-from agentg import cli as cli_module
 from agentg.accounts import Account
+from agentg.cli import running
 from tests.conftest import SENT_AT
 from tests.test_cli import invoke
 from tests.test_membership import BASIC_GROUP, BOT, GROUP, FakeTelegram
@@ -139,7 +139,7 @@ def test_members_command_lists_a_page_or_shows_one_membership(monkeypatch):
     async def fake_open_client(account, **options):
         yield telegram
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
 
     listed = invoke("members", "@group", "--limit", "4")

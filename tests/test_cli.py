@@ -11,10 +11,10 @@ from click.testing import CliRunner
 from telethon import errors, utils
 from telethon.tl import types
 
-from agentg import accounts, apps, locks, login, paths
+from agentg import accounts, apps, locks, login, membership, messages, paths
 from agentg import cli as cli_module
 from agentg.accounts import Account
-from agentg.cli import cli
+from agentg.cli import action_commands, cli, running
 from agentg.errors import AgentgError
 from agentg.session import LoginSession
 from tests.conftest import AnswersByName, make_message, read_until
@@ -317,8 +317,8 @@ def test_repeated_file_options_make_an_album_and_a_single_one_a_file(tmp_path, m
     async def fake_open_client(account, **options):
         yield ScenarioClient()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(action_commands, "send_message", send_message)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     first, second = tmp_path / "a.jpg", tmp_path / "b.jpg"
     first.write_bytes(b"jpeg")
@@ -391,8 +391,8 @@ def sending_through(monkeypatch, client, outcome: dict) -> list[dict]:
     async def fake_open_client(account, **options):
         yield client
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(action_commands, "send_message", send_message)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     return sent
 
@@ -457,8 +457,8 @@ def test_run_exits_with_the_code_of_the_step_that_failed(
     async def fake_open_client(account, **options):
         yield ScenarioClient()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "send_message", send_message)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     source = tmp_path / "scenario.json"
     source.write_text(
@@ -482,8 +482,8 @@ def test_run_opens_each_account_of_the_scenario_once_in_name_order(tmp_path, mon
     async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
         return {"status": "ok", "changes": [], "last_id": 1}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "send_message", send_message)
     for name in ("alice", "bob", "carol"):
         accounts.record_user(Account(name), types.User(id=len(name)), "main")
     source = tmp_path / "scenario.json"
@@ -521,7 +521,7 @@ def test_command_holds_its_account_for_its_timeout_and_listens_only_when_it_wait
         raise AgentgError("stopped_by_the_test", "the test only looks at how the client is opened")
         yield
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
 
     invoke(*command)
@@ -540,8 +540,8 @@ def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkey
     async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
         return {"status": "ok", "changes": [], "last_id": 1}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "send_message", send_message)
     monkeypatch.setattr(locks, "HOLD_MARGIN_SECONDS", 0)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     source = tmp_path / "scenario.json"
@@ -561,7 +561,7 @@ def test_run_waits_for_the_lock_of_every_account_it_acts_as(tmp_path, monkeypatc
     async def fake_open_client(account, **options):
         yield ScenarioClient()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     for name in ("alice", "bob"):
         accounts.record_user(Account(name), types.User(id=len(name)), "main")
     source = tmp_path / "scenario.json"
@@ -609,7 +609,7 @@ def history_page(monkeypatch, *options: str) -> tuple[list[int], bool]:
     async def fake_open_client(account, **settings):
         yield FiftyMessages()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     exit_code, stdout, _ = invoke("history", "@bot", *options)
     assert exit_code == 0
@@ -642,7 +642,7 @@ def test_history_search_pages_like_plain_history(monkeypatch):
 
 
 def test_history_of_one_sender_in_a_private_chat_reads_past_the_messages_of_the_other(monkeypatch):
-    monkeypatch.setattr(cli_module.messages, "SCAN_SIZE", 3)
+    monkeypatch.setattr(messages, "SCAN_SIZE", 3)
 
     newest = history_page(monkeypatch, "--from", "@bot", "--limit", "1")
     previous = history_page(monkeypatch, "--from", "@bot", "--limit", "2", "--before", "46")
@@ -690,8 +690,8 @@ def test_delete_asks_telegram_whose_username_it_is_before_deleting_by_it(monkeyp
         deleted_in.append(peer)
         return {"deleted": list(message_ids)}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.messages, "delete_messages", delete_messages)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "delete_messages", delete_messages)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
 
     exit_code, stdout, _ = invoke("delete", "@group", "811")
@@ -722,8 +722,8 @@ def test_ban_asks_telegram_whose_usernames_the_chat_and_the_member_have_now(monk
         banned.append((group, member))
         return {"banned": True}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.membership, "ban", ban)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(membership, "ban", ban)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
 
     exit_code, stdout, _ = invoke("ban", "@group", "@bob")
