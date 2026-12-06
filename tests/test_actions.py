@@ -930,7 +930,7 @@ async def never_answered(request):
 
 @pytest.mark.parametrize("count", [refused, never_answered])
 def test_action_already_sent_is_watched_though_telegram_gives_no_count(monkeypatch, count):
-    monkeypatch.setattr(watch_module, "COUNT_SECONDS", 0.05)
+    monkeypatch.setattr(watch_module, "SOONEST_REPEAT_SECONDS", 0.05)
     monkeypatch.setattr(actions, "watch_changes", partial(actions.watch_changes, poll_interval=0.02))
     waiting = Waiting(timeout=1, settle=0.1, expect="Menu")
 
@@ -940,6 +940,58 @@ def test_action_already_sent_is_watched_though_telegram_gives_no_count(monkeypat
 
     assert (payload["status"], payload["sent"]["id"]) == ("ok", 900)
     assert [change["text"] for change in payload["changes"]] == ["Menu"]
+
+
+class RepliedBeforeARepeatedCountCame(ChatWithItsListener):
+    def __init__(self):
+        super().__init__(make_message(10, "Hello"))
+
+    async def __call__(self, request):
+        await asyncio.sleep(1.05)
+        return await super().__call__(request)
+
+    async def send_message(self, peer, text, **options):
+        sent = make_message(900, text, out=True)
+        self.put(sent)
+        reply = make_message(901, "Menu")
+        self.tell(reply, self.pts + 1)
+        asyncio.ensure_future(self.listener.on_message(told(reply, pts=self.pts)))
+        return sent
+
+
+def test_reply_is_the_reaction_though_a_count_telegram_made_the_client_repeat_holds_it(monkeypatch):
+    monkeypatch.setattr(actions, "watch_changes", partial(actions.watch_changes, poll_interval=0.02))
+    waiting = Waiting(timeout=3, settle=0.1, expect="Menu")
+
+    payload = asyncio.run(
+        actions.send_message(RepliedBeforeARepeatedCountCame(), "bot", {"text": "/start"}, waiting)
+    )
+
+    assert payload["status"] == "ok"
+    assert [change["text"] for change in payload["changes"]] == ["Menu"]
+
+
+class ToldOfAMessagePastTheCursorOnceTheWaitListens(ChatWithItsListener):
+    def __init__(self):
+        super().__init__(make_message(10, "Hello"), make_message(11, "Menu"))
+        self.told_already = False
+
+    async def get_messages(self, peer, **options):
+        if not self.told_already:
+            self.told_already = True
+            await self.listener.on_message(told(self.messages[11], pts=self.pts))
+        return await super().get_messages(peer, **options)
+
+
+def test_wait_reports_a_message_past_its_cursor_that_telegram_counted_before_it_began():
+    waiting = Waiting(timeout=0.5, settle=0.05, expect="Menu")
+
+    payload = asyncio.run(
+        actions.wait_for(ToldOfAMessagePastTheCursorOnceTheWaitListens(), "bot", 10, waiting)
+    )
+
+    assert payload["status"] == "ok"
+    assert [(change["change"], change["text"]) for change in payload["changes"]] == [("new", "Menu")]
 
 
 def test_updates_queued_before_the_action_are_not_its_reaction(monkeypatch):

@@ -16,7 +16,7 @@ Told = tuple[Message, int | None]
 Deleted = dict[int, int | None]
 Reacted = tuple[int, list | None, bool]
 SNAPSHOT_SIZE = 10
-COUNT_SECONDS = 5.0
+SOONEST_REPEAT_SECONDS = 1.0
 UNSEEN_BY_A_READER = ("sender", "edit_date", "reactions")
 CHANGED_BY_A_VOTE = ("total_voters", "solution")
 NEW_MESSAGES_LIMIT = 100
@@ -63,7 +63,7 @@ async def take_snapshot(client: TelegramClient, peer, also: Iterable[int] = ()) 
 
 async def standing_if_given(client: TelegramClient, peer) -> Standing:
     try:
-        async with asyncio.timeout(COUNT_SECONDS):
+        async with asyncio.timeout(SOONEST_REPEAT_SECONDS):
             return await standing_of(client, peer)
     except (TimeoutError, errors.RPCError) as refusal:
         log.note("count_refused", error=type(refusal).__name__)
@@ -334,7 +334,10 @@ class Collection:
         for message, pts in messages:
             self._told_here.add(message.id)
             arrived_before_ours = message.edit_date is None and self._below_ours(message.id)
-            if arrived_before_ours or _counted_already(self.snapshot.standing, pts):
+            counted = _counted_already(self.snapshot.standing, pts)
+            if counted and self._past_the_cursor(message.id):
+                continue
+            if arrived_before_ours or counted:
                 self._unsure_of(message.id)
             elif not self.read_to_the_end and message.id > self.read_through:
                 self._early.append((message, pts))
@@ -355,6 +358,9 @@ class Collection:
             elif self.certain_deletions or message_id in self.known or message_id in self._told_here:
                 changed |= self._gone(message_id)
         return changed
+
+    def _past_the_cursor(self, message_id: int) -> bool:
+        return self.from_cursor and message_id > self.snapshot.last_id
 
     def _told_after_the_snapshot(self, message: Message, pts: int | None) -> bool:
         version = message.edit_date or message.date
