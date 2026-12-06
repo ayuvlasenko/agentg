@@ -1,17 +1,20 @@
 from telethon import TelegramClient, errors, utils
 from telethon.tl import functions, types
 
-from agentg import accounts
-from agentg.accounts import Account
 from agentg.errors import AgentgError, with_details
-from agentg.serialize import serialize_chat
+from agentg.serialize import serialize_chat, without_none
 
 CHAT_TYPES = ("supergroup", "group", "channel")
+TOPICS_LIMIT = 100
 
 
-async def create_chat(client: TelegramClient, account: Account, title: str, kind: str, members: list) -> dict:
+async def create_chat(
+    client: TelegramClient, title: str, kind: str, members: list, forum: bool = False
+) -> dict:
     if any(not isinstance(member, types.InputPeerUser) for member in members):
         raise AgentgError("not_a_user", "A member must be a bot or a user, not a group or a channel")
+    if forum and kind != "supergroup":
+        raise AgentgError("needs_supergroup", "Only a supergroup can have topics")
     if kind == "group":
         if not members:
             raise AgentgError("member_required", "Telegram creates a basic group only with a member")
@@ -20,13 +23,16 @@ async def create_chat(client: TelegramClient, account: Account, title: str, kind
     else:
         updates = await client(
             functions.channels.CreateChannelRequest(
-                title=title, about="", megagroup=kind == "supergroup", broadcast=kind == "channel"
+                title=title,
+                about="",
+                megagroup=kind == "supergroup",
+                broadcast=kind == "channel",
+                forum=forum or None,
             )
         )
         missing = []
 
     chat = serialize_chat(updates.chats[0])
-    accounts.record_test_chat(account, chat["id"])
     if members and kind != "group":
         channel = utils.get_input_peer(updates.chats[0])
         try:
@@ -40,19 +46,36 @@ async def create_chat(client: TelegramClient, account: Account, title: str, kind
     return {"chat": chat}
 
 
-async def delete_chat(client: TelegramClient, account: Account, chat) -> dict:
-    chat_id = await client.get_peer_id(chat)
-    if chat_id not in accounts.known_test_chats(account):
-        raise AgentgError(
-            "not_a_test_chat",
-            f"agentg deletes only the chats that {account.name!r} created with agentg chat create",
-        )
+async def delete_chat(client: TelegramClient, chat) -> dict:
     if isinstance(chat, types.InputPeerChannel):
         await client(functions.channels.DeleteChannelRequest(chat))
-    else:
+    elif isinstance(chat, types.InputPeerChat):
         await client(functions.messages.DeleteChatRequest(chat.chat_id))
-    accounts.forget_test_chat(account, chat_id)
-    return {"deleted": chat_id}
+    else:
+        raise AgentgError("not_a_group", "This works only in a group or a channel")
+    return {"deleted": await client.get_peer_id(chat)}
+
+
+async def create_topic(client: TelegramClient, chat, title: str) -> dict:
+    created = await client(functions.messages.CreateForumTopicRequest(chat, title))
+    topic_id = next(
+        update.message.id for update in created.updates if isinstance(update, types.UpdateNewChannelMessage)
+    )
+    return {"topic": {"id": topic_id, "title": title}}
+
+
+async def list_topics(client: TelegramClient, chat) -> dict:
+    found = await client(
+        functions.messages.GetForumTopicsRequest(
+            chat, offset_date=None, offset_id=0, offset_topic=0, limit=TOPICS_LIMIT
+        )
+    )
+    topics = [
+        without_none({"id": topic.id, "title": topic.title, "closed": topic.closed or None})
+        for topic in found.topics
+        if isinstance(topic, types.ForumTopic)
+    ]
+    return {"topics": sorted(topics, key=lambda topic: topic["id"])}
 
 
 async def invite_link(client: TelegramClient, chat, request: bool) -> dict:

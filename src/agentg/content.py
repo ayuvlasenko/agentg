@@ -30,9 +30,9 @@ def problem(content: dict) -> str | None:
     media = [key for key in MEDIA if key in content]
     if len(media) > 1:
         return "send one of a file, a location, a contact, a dice or a poll"
-    if not media and not _is_text(content.get("text")):
+    if not media and not is_text(content.get("text")):
         return "nothing to send: give a text, a file, a location, a contact, a dice or a poll"
-    if "text" in content and not _is_text(content["text"]):
+    if "text" in content and not is_text(content["text"]):
         return "the text must be a non-empty string"
     if "text" in content and media and media != ["file"]:
         return f"a {media[0]} takes no text; only a file takes one, as its caption"
@@ -53,7 +53,7 @@ def _media_problem(content: dict, media: str) -> str | None:
         return "the location must be [latitude, longitude] in degrees"
     if media == "contact" and value is not True:
         return "contact must be true: it shares the account's own contact"
-    if media == "dice" and not _is_text(value):
+    if media == "dice" and not is_text(value):
         return "the dice must be an emoji such as 🎲"
     if media == "poll":
         return _poll_problem(value)
@@ -66,30 +66,30 @@ def _files_problem(value: object, kind: str | None) -> str | None:
         if not smallest <= len(value) <= largest:
             return f"an album holds {smallest} to {largest} files"
         if kind not in (None, "document"):
-            return f"a {kind} cannot go in an album; only --kind document can"
+            return f"a {kind} cannot go in an album; only files of the document kind can"
     for path in value if isinstance(value, list) else [value]:
-        if not (_is_text(path) and Path(path).is_file()):
+        if not (is_text(path) and Path(path).is_file()):
             return f"no such file: {path}"
     return None
 
 
 def _poll_problem(poll: object) -> str | None:
-    if not isinstance(poll, dict) or set(poll) - POLL_KEYS or not _is_text(poll.get("question")):
+    if not isinstance(poll, dict) or set(poll) - POLL_KEYS or not is_text(poll.get("question")):
         return 'the poll must be an object with "question", "options" and an optional "quiz"'
     options = poll.get("options")
-    if not (isinstance(options, list) and len(options) >= 2 and all(_is_text(option) for option in options)):
+    if not (isinstance(options, list) and len(options) >= 2 and all(is_text(option) for option in options)):
         return "the poll needs at least two non-empty options"
     quiz = poll.get("quiz")
-    if "quiz" in poll and not (_is_count(quiz) and quiz < len(options)):
+    if "quiz" in poll and not (is_count(quiz) and quiz < len(options)):
         return "quiz must be the zero-based index of the correct option"
     return None
 
 
-def _is_text(value: object) -> bool:
+def is_text(value: object) -> bool:
     return isinstance(value, str) and value != ""
 
 
-def _is_count(value: object) -> bool:
+def is_count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 

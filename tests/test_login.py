@@ -9,7 +9,7 @@ import pytest
 from telethon import errors
 from telethon.tl import types
 
-from agentg import accounts, login
+from agentg import accounts, log, login
 from agentg.accounts import Account
 from agentg.errors import AgentgError, NotAuthorized
 from agentg.login import qr_login
@@ -80,8 +80,8 @@ class FakeClient:
         self.qr = qr
         self.passwords = []
 
-    async def is_user_authorized(self):
-        return False
+    async def __call__(self, request):
+        raise errors.AuthKeyUnregisteredError(request=request)
 
     async def qr_login(self):
         return self.qr
@@ -89,6 +89,24 @@ class FakeClient:
     async def sign_in(self, *, password):
         self.passwords.append(password)
         return USER
+
+
+class LoggedInClient:
+    async def __call__(self, request):
+        return None
+
+    async def get_me(self):
+        return USER
+
+
+@pytest.mark.usefixtures("detached_log_handlers")
+def test_login_into_a_session_that_is_already_logged_in_is_logged_with_its_user():
+    log.setup(["login", "alice"])
+
+    result = asyncio.run(login.send_code(LoggedInClient(), Account("alice"), "main", "+10000000007"))
+
+    assert result["status"] == "authorized"
+    assert "event=authorized account=alice user_id=7 method=session" in log.log_file().read_text()
 
 
 def test_expired_qr_codes_are_replaced_until_one_is_scanned():

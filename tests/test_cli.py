@@ -1,4 +1,5 @@
 import json
+import time
 from contextlib import asynccontextmanager
 
 import pytest
@@ -10,7 +11,8 @@ from agentg import accounts
 from agentg import cli as cli_module
 from agentg.accounts import Account
 from agentg.cli import cli
-from tests.conftest import make_message
+from agentg.errors import AgentgError
+from tests.conftest import AnswersByName, make_message
 
 
 def invoke(*args: str, input: str | None = None):
@@ -69,8 +71,8 @@ def test_command_without_any_account_explains_how_to_log_in():
 
 
 class CodeRefusingClient:
-    async def is_user_authorized(self):
-        return False
+    async def __call__(self, request):
+        raise errors.AuthKeyUnregisteredError(request=request)
 
     async def send_code_request(self, phone):
         raise errors.PhoneNumberInvalidError(request=None)
@@ -204,12 +206,27 @@ def test_no_wait_refuses_an_expectation_it_could_not_check():
     assert "--no-wait does not take --expect" in stderr
 
 
+def test_send_refuses_a_topic_together_with_a_reply():
+    exit_code, _, stderr = invoke("send", "@group", "hi", "--topic", "7", "--reply-to", "40")
+
+    assert exit_code == 2
+    assert "--topic does not go with --reply-to" in stderr
+
+
+def test_add_member_refuses_a_start_parameter_telegram_would_not_take():
+    exit_code, stdout, stderr = invoke("add-member", "@group", "@bot", "--start", "two words")
+
+    assert exit_code == 2
+    assert stdout == ""
+    assert "--start" in stderr
+
+
 class LogOutClient:
     def __init__(self, confirmed: bool):
         self.confirmed = confirmed
 
-    async def is_user_authorized(self):
-        return True
+    async def __call__(self, request):
+        return None
 
     async def log_out(self):
         return self.confirmed
@@ -247,6 +264,26 @@ def test_confirmed_log_out_removes_the_account_but_keeps_its_lock_file(monkeypat
     assert not account.session_file.exists()
     assert account.lock_file.exists()
     assert accounts.list_accounts() == []
+
+
+def test_session_telegram_does_not_recognize_is_removed_without_a_log_out(monkeypatch):
+    @asynccontextmanager
+    async def unrecognized(account, **options):
+        raise errors.AuthKeyNotFound
+        yield
+
+    monkeypatch.setattr(cli_module, "open_client", unrecognized)
+    account = Account("alice")
+    accounts.record_user(account, types.User(id=1), "main")
+    accounts.sessions_dir().mkdir(parents=True)
+    account.session_file.write_text("session")
+    accounts.bind_session(account)
+
+    exit_code, stdout, _ = invoke("account", "remove", "alice")
+
+    assert exit_code == 0
+    assert json.loads(stdout) == {"removed": "alice", "logged_out": False}
+    assert not account.session_file.exists()
 
 
 def test_leave_refuses_an_expectation_without_a_chat_to_watch():
@@ -326,12 +363,17 @@ def test_silence_does_not_go_with_an_expected_text():
     assert "--expect-silence does not go with" in stderr
 
 
-class ScenarioClient:
+class ScenarioClient(AnswersByName):
     async def get_input_entity(self, peer):
+        if isinstance(peer, int) and peer < 0:
+            return utils.get_input_peer(types.Chat(utils.resolve_id(peer)[0], "Group", None, 2, None, 0))
         return types.InputPeerUser(user_id=500, access_hash=0)
 
     async def get_peer_id(self, peer):
         return utils.get_peer_id(peer)
+
+    async def get_messages(self, peer, limit):
+        return []
 
     async def send_message(self, *args, **kwargs):
         raise AssertionError("the test patches the send action")
@@ -344,6 +386,11 @@ class RecordingClient(ScenarioClient):
     async def get_input_entity(self, peer):
         self.peers.append(peer)
         return await super().get_input_entity(peer)
+
+    async def get_entity(self, peer):
+        if isinstance(peer, str):
+            return await super().get_entity(await ScenarioClient.get_input_entity(self, peer))
+        return await super().get_entity(peer)
 
 
 def sending_through(monkeypatch, client, outcome: dict) -> list[dict]:
@@ -414,7 +461,7 @@ def test_a_failed_outcome_goes_to_stdout_with_its_exit_code(monkeypatch, status,
 def test_run_exits_with_the_code_of_the_step_that_failed(
     tmp_path, monkeypatch, failing, status, expected_code
 ):
-    async def send_message(client, peer, message, waiting, watch=None):
+    async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
         if message["text"] == "/flood":
             raise errors.FloodWaitError(request=None, capture=30)
         return {"status": "no_reaction" if message["text"] == "/quiet" else "ok", "changes": [], "last_id": 1}
@@ -445,7 +492,7 @@ def test_run_opens_each_account_of_the_scenario_once_in_name_order(tmp_path, mon
         opened.append(account.name)
         yield ScenarioClient()
 
-    async def send_message(client, peer, message, waiting, watch=None):
+    async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
         return {"status": "ok", "changes": [], "last_id": 1}
 
     monkeypatch.setattr(cli_module, "open_client", fake_open_client)
@@ -464,20 +511,110 @@ def test_run_opens_each_account_of_the_scenario_once_in_name_order(tmp_path, mon
     assert [step["do"]["as"] for step in json.loads(stdout)["steps"]] == ["carol", "bob"]
 
 
-class FiftyMessages:
+@pytest.mark.parametrize(
+    ("command", "opened_with"),
+    [
+        (["send", "@bot", "hi", "--timeout", "40"], {"hold_seconds": 40.0, "receive_updates": True}),
+        (["send", "@bot", "hi", "--no-wait"], {"hold_seconds": 0, "receive_updates": False}),
+        (
+            ["wait", "@bot", "--after", "5", "--timeout", "70"],
+            {"hold_seconds": 70.0, "receive_updates": True},
+        ),
+        (["download", "@bot", "5", "--timeout", "90"], {"hold_seconds": 90.0, "receive_updates": False}),
+    ],
+)
+def test_command_holds_its_account_for_its_timeout_and_listens_only_when_it_waits(
+    monkeypatch, command, opened_with
+):
+    opened = []
+
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        opened.append(options)
+        raise AgentgError("stopped_by_the_test", "the test only looks at how the client is opened")
+        yield
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+
+    invoke(*command)
+
+    assert opened == [opened_with]
+
+
+def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkeypatch):
+    deadlines = []
+
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        deadlines.append(json.loads(account.lock_file.read_text())["deadline"] - time.time())
+        yield ScenarioClient()
+
+    async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
+        return {"status": "ok", "changes": [], "last_id": 1}
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(accounts, "HOLD_MARGIN_SECONDS", 0)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+    source = tmp_path / "scenario.json"
+    steps = [{"send": "/a", "timeout": 100}, {"send": "/b", "timeout": 50}]
+    source.write_text(json.dumps({"peer": "@bot", "steps": steps}))
+
+    exit_code, _, _ = invoke("run", str(source))
+
+    assert exit_code == 0
+    assert [round(deadline, -1) for deadline in deadlines] == [150]
+
+
+def test_run_waits_for_the_lock_of_every_account_it_acts_as(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "HOLD_MARGIN_SECONDS", 0)
+
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        yield ScenarioClient()
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    for name in ("alice", "bob"):
+        accounts.record_user(Account(name), types.User(id=len(name)), "main")
+    source = tmp_path / "scenario.json"
+    steps = [{"member": "@user"}, {"member": "@user", "as": "bob"}]
+    source.write_text(json.dumps({"peer": "@bot", "steps": steps}))
+
+    with accounts.locked(Account("bob"), hold_seconds=0.3):
+        exit_code, _, stderr = invoke("run", str(source), "-a", "alice")
+
+    assert exit_code == 6
+    assert json.loads(stderr)["error"] == "account_busy"
+
+
+class FiftyMessages(AnswersByName):
     async def get_input_entity(self, peer):
         return types.InputPeerUser(user_id=500, access_hash=0)
 
-    async def get_messages(self, entity, *, limit, offset_id=0, min_id=0, max_id=0, reverse=False):
+    async def get_peer_id(self, peer):
+        return utils.get_peer_id(peer)
+
+    async def get_messages(
+        self, entity, *, limit, offset_id=0, min_id=0, max_id=0, reverse=False, search=None, from_user=None
+    ):
+        assert from_user is None, "Telegram ignores the sender filter in a private chat"
         ids = [
             message_id
             for message_id in range(1, 51)
             if message_id > min_id
             and (not max_id or message_id < max_id)
             and (reverse or not offset_id or message_id < offset_id)
+            and (search is None or search in f"m{message_id}")
         ]
         ordered = ids if reverse else list(reversed(ids))
-        return [make_message(message_id, f"m{message_id}") for message_id in ordered[:limit]]
+        return [self.message(message_id) for message_id in ordered[:limit]]
+
+    def message(self, message_id: int):
+        from_the_bot = message_id % 2 == 0 and message_id <= 46
+        if from_the_bot:
+            return make_message(message_id, f"m{message_id}")
+        return make_message(message_id, f"m{message_id}", out=True, from_id=types.PeerUser(1))
 
 
 def history_page(monkeypatch, *options: str) -> tuple[list[int], bool]:
@@ -507,3 +644,118 @@ def test_history_pages_back_with_before_and_forward_with_after(monkeypatch):
     assert forward == (list(range(1, 21)), True)
     assert last == (list(range(41, 51)), False)
     assert between == ([11, 12, 13, 14], False)
+
+
+def test_history_search_pages_like_plain_history(monkeypatch):
+    newest = history_page(monkeypatch, "--query", "m1", "--limit", "5")
+    older = history_page(monkeypatch, "--query", "m1", "--limit", "5", "--before", "15")
+
+    assert newest == ([15, 16, 17, 18, 19], True)
+    assert older == ([10, 11, 12, 13, 14], True)
+
+
+def test_history_of_one_sender_in_a_private_chat_reads_past_the_messages_of_the_other(monkeypatch):
+    monkeypatch.setattr(cli_module.messages, "SCAN_SIZE", 3)
+
+    newest = history_page(monkeypatch, "--from", "@bot", "--limit", "1")
+    previous = history_page(monkeypatch, "--from", "@bot", "--limit", "2", "--before", "46")
+    forward = history_page(monkeypatch, "--from", "@bot", "--after", "40")
+    oldest = history_page(monkeypatch, "--from", "@bot", "--limit", "2", "--before", "5")
+    in_search = history_page(monkeypatch, "--from", "@bot", "--query", "m1", "--limit", "3")
+
+    assert newest == ([46], True)
+    assert previous == ([42, 44], True)
+    assert forward == ([42, 44, 46], False)
+    assert oldest == ([2, 4], False)
+    assert in_search == ([14, 16, 18], True)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["vote", "@bot"],
+        ["vote", "@bot", "--option", "0", "--retract"],
+        ["react", "@bot"],
+        ["react", "@bot", "--emoji", "👍", "--remove"],
+    ],
+)
+def test_vote_and_react_take_exactly_one_way_to_act(args):
+    result = CliRunner().invoke(cli, args)
+
+    assert result.exit_code == 2
+
+
+def test_account_list_names_an_installed_skill_that_fell_behind(tmp_path):
+    folders = ("kept", "changed", "old_reference", "removed")
+    kept, changed, old_reference, removed = (tmp_path / name for name in folders)
+    for skills_dir in (kept, changed, old_reference, removed):
+        invoke("skill", "install", "--skills-dir", str(skills_dir))
+    up_to_date = json.loads(invoke("account", "list")[1])
+
+    (changed / "agentg" / "SKILL.md").write_text("an older skill")
+    (old_reference / "agentg" / "reference.md").write_text("the commands of an older version")
+    (removed / "agentg" / "SKILL.md").unlink()
+    behind = json.loads(invoke("account", "list")[1])
+
+    assert "skill_outdated" not in up_to_date
+    assert sorted(behind["skill_outdated"]) == [str(changed / "agentg"), str(old_reference / "agentg")]
+
+
+def test_delete_asks_telegram_whose_username_it_is_before_deleting_by_it(monkeypatch):
+    deleted_in = []
+
+    class RenamedGroup:
+        async def get_input_entity(self, peer):
+            return types.InputPeerChannel(channel_id=1, access_hash=1)
+
+        async def get_entity(self, peer):
+            return types.Channel(id=2, title="New owner of the name", photo=None, date=None, access_hash=2)
+
+    @asynccontextmanager
+    async def fake_open_client(account, **settings):
+        yield RenamedGroup()
+
+    async def delete_messages(client, peer, message_ids):
+        deleted_in.append(peer)
+        return {"deleted": list(message_ids)}
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(cli_module.messages, "delete_messages", delete_messages)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+
+    exit_code, stdout, _ = invoke("delete", "@group", "811")
+
+    assert (exit_code, json.loads(stdout)) == (0, {"deleted": [811]})
+    assert deleted_in == [types.InputPeerChannel(channel_id=2, access_hash=2)]
+
+
+def test_ban_asks_telegram_whose_usernames_the_chat_and_the_member_have_now(monkeypatch):
+    banned = []
+    now = {"@group": types.Channel(id=2, title="New", photo=None, date=None, access_hash=2)}
+    now["@bob"] = types.User(id=8, first_name="New Bob", access_hash=8)
+
+    class Renamed:
+        async def get_input_entity(self, peer):
+            return types.InputPeerChannel(1, 1) if peer == "@group" else types.InputPeerUser(7, 7)
+
+        async def get_entity(self, peer):
+            if isinstance(peer, str):
+                return now[peer]
+            return types.User(id=7, first_name="Old Bob", username="robert", access_hash=7)
+
+    @asynccontextmanager
+    async def fake_open_client(account, **settings):
+        yield Renamed()
+
+    async def ban(client, group, member, waiting, watch):
+        banned.append((group, member))
+        return {"banned": True}
+
+    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(cli_module.membership, "ban", ban)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+
+    exit_code, stdout, _ = invoke("ban", "@group", "@bob")
+
+    assert (exit_code, json.loads(stdout)) == (0, {"banned": True})
+    assert banned == [(types.InputPeerChannel(2, 2), types.InputPeerUser(8, 8))]

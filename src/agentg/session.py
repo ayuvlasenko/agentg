@@ -4,10 +4,11 @@ from contextlib import asynccontextmanager, nullcontext
 from importlib.metadata import version
 
 from telethon import TelegramClient, errors
+from telethon.tl import functions
 
 from agentg import accounts, log
 from agentg.accounts import Account, App
-from agentg.errors import NotAuthorized
+from agentg.errors import REVOKED_SESSION_ERRORS, NotAuthorized
 
 FLOOD_SLEEP_SECONDS = 5
 LOGIN_HOLD_SECONDS = 600
@@ -23,7 +24,7 @@ async def open_client(
     receive_updates: bool = False,
     take_lock: bool = True,
 ) -> AsyncIterator[TelegramClient]:
-    with accounts.locked(account, hold_seconds) if take_lock else nullcontext():
+    with accounts.locked(account, hold_seconds=hold_seconds) if take_lock else nullcontext():
         _refuse_foreign_session(account)
         app = accounts.app_credentials(accounts.account_app(account))
         async with _connected(account, app, require_auth, reset_if_unauthorized, receive_updates) as client:
@@ -38,7 +39,8 @@ async def open_login(
     reset_if_unauthorized: bool = False,
     receive_updates: bool = False,
 ) -> AsyncIterator[tuple[TelegramClient, str]]:
-    with accounts.locked(account, LOGIN_HOLD_SECONDS):
+    with accounts.locked(account, hold_seconds=LOGIN_HOLD_SECONDS):
+        accounts.refuse_a_name_taken_in_another_case(account)
         _refuse_foreign_session(account)
         app_name = accounts.login_app(account, requested_app)
         app = accounts.app_credentials(app_name)
@@ -90,7 +92,8 @@ async def _connected(
 
 
 async def _connect(account: Account, app: App, receive_updates: bool) -> TelegramClient:
-    is_new = not account.session_file.exists()
+    if not account.session_file.exists():
+        accounts.bind_session(account)
     client = TelegramClient(
         str(account.session_base),
         app.api_id,
@@ -99,15 +102,15 @@ async def _connect(account: Account, app: App, receive_updates: bool) -> Telegra
         app_version=version("agentg"),
         receive_updates=receive_updates,
         flood_sleep_threshold=FLOOD_SLEEP_SECONDS,
+        raise_last_call_error=True,
     )
-    if is_new:
-        accounts.bind_session(account)
     await client.connect()
     return client
 
 
 async def is_authorized(client: TelegramClient) -> bool:
     try:
-        return await client.is_user_authorized()
-    except errors.AuthKeyNotFound:
+        await client(functions.updates.GetStateRequest())
+    except (errors.UnauthorizedError, *REVOKED_SESSION_ERRORS):
         return False
+    return True

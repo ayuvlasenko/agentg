@@ -3,13 +3,15 @@
 ## Commands
 
 - `uv sync`, `uv run pytest`, `uv run ruff check src tests`, `uv run ruff format src tests`
+- `uv run python -m agentg.reference` rewrites `src/agentg/skill/reference.md` from the `--help` of every command. A test fails while the file is stale.
 - An `agentg` on `PATH` installed with `uv tool install --editable` runs the checkout it was installed from. In a worktree, run the worktree's own code with `uv run agentg`.
 
 ## Contract
 
 - The JSON output, the exit codes, the command flags and the scenario format are what agents depend on. A change to any of them is breaking.
-- A behavior change updates the command's `--help` and `src/agentg/skill/SKILL.md` in the same commit, and `README.md` wherever it describes that behavior.
-- `README.md` is for people: what agentg is, the quick start, using it through an agent, and reference a person needs. The full command reference lives in `--help` and `SKILL.md`; do not copy it into the README.
+- A behavior change updates the command's `--help` and regenerates `reference.md` in the same commit, and `src/agentg/skill/SKILL.md` and `README.md` wherever they describe that behavior.
+- What a command takes, argument by argument and flag by flag, is stated once, in its `--help`; `reference.md` carries it to the agent. `SKILL.md` says what the commands are for, what comes back and where a bot or Telegram surprises. Do not restate a flag there.
+- `README.md` is for people: what agentg is, the quick start, using it through an agent, and reference a person needs. Do not copy the command reference into it.
 
 ## Releases
 

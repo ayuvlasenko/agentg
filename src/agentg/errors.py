@@ -3,6 +3,8 @@ import re
 from telethon import errors
 from telethon.errors.rpcerrorlist import rpc_errors_dict, rpc_errors_re
 
+from agentg.serialize import snake_case
+
 EXIT_ERROR = 1
 EXIT_NOT_AUTHORIZED = 3
 EXIT_NO_REACTION = 4
@@ -19,8 +21,11 @@ REVOKED_SESSION_ERRORS = (
     errors.AuthKeyUnregisteredError,
     errors.SessionRevokedError,
     errors.SessionExpiredError,
-    errors.AuthKeyNotFound,
 )
+
+
+def option(name: str) -> str:
+    return f'--{name.replace("_", "-")} ("{name}" in a scenario)'
 
 
 class AgentgError(Exception):
@@ -56,6 +61,13 @@ def describe_error(error: Exception) -> tuple[dict, int]:
     if isinstance(error, REVOKED_SESSION_ERRORS):
         message = f"Telegram revoked the session: {error}. Log in again with: agentg login <account>"
         return {"error": "session_revoked", "message": message}, EXIT_NOT_AUTHORIZED
+    if isinstance(error, errors.AuthKeyNotFound):
+        message = (
+            "Telegram did not recognize the session key, which can be a passing failure on its side. Run "
+            "the command again later. If it keeps failing, run: agentg account remove <account>, then "
+            "agentg login <account>"
+        )
+        return {"error": "session_not_recognized", "message": message}, EXIT_NOT_AUTHORIZED
     if isinstance(error, errors.RPCError):
         code = (RPC_ERROR_CODES.get(type(error)) or error.message or "rpc_error").lower()
         seconds = getattr(error, "seconds", None)
@@ -64,7 +76,7 @@ def describe_error(error: Exception) -> tuple[dict, int]:
             payload = {"error": "flood_wait", "cause": cause, "message": str(error), "seconds": seconds}
             return {key: value for key, value in payload.items() if value is not None}, EXIT_FLOOD_WAIT
         return {"error": code, "message": str(error)}, EXIT_ERROR
-    return {"error": type(error).__name__, "message": str(error)}, EXIT_ERROR
+    return {"error": snake_case(type(error).__name__), "message": str(error)}, EXIT_ERROR
 
 
 def with_details(error: Exception, **details) -> AgentgError:

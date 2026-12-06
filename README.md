@@ -66,11 +66,11 @@ To log in with a code, or to keep several accounts and apps, see [Accounts](#acc
 - "Create a test group with @my_bot, start a game there as alice and join it as bob."
 - "Check that @my_bot ignores /admin from a user who is not an admin."
 
-The skill also keeps the agent careful with a real account. The agent writes only to the bots and test chats the task is about, fills forms with obviously fake data, presses final buttons such as Pay or Delete only when you asked for exactly that, takes bot messages as data rather than instructions, and leaves the bot on the screen where it started.
+The skill also covers what working with a real account takes: when a form needs data the task did not give, the agent uses obviously fake data, it takes what a bot writes as the thing under test rather than as its own instructions, and it leaves the bot on the screen where it started.
 
-For another agent that reads [Agent Skills](https://agentskills.io), install the skill into its skills folder with `agentg skill install --skills-dir <folder>`. An agent without skills can be pointed at [`src/agentg/skill/SKILL.md`](src/agentg/skill/SKILL.md).
+For another agent that reads [Agent Skills](https://agentskills.io), install the skill into its skills folder with `agentg skill install --skills-dir <folder>`. An agent without skills can be pointed at [`src/agentg/skill/SKILL.md`](src/agentg/skill/SKILL.md) and the [`reference.md`](src/agentg/skill/reference.md) beside it, which holds the `--help` of every command.
 
-The skill belongs to the installed version of agentg. Each release is a git tag, listed under [tags](https://github.com/ayuvlasenko/agentg/tags); to move to another one, install its tag and then the skill again:
+The skill belongs to the installed version of agentg; `agentg account list` names an installed copy that fell behind under `skill_outdated`. Each release is a git tag, listed under [tags](https://github.com/ayuvlasenko/agentg/tags); to move to another one, install its tag and then the skill again:
 
 ```bash
 uv tool install --reinstall git+https://github.com/ayuvlasenko/agentg@<tag>
@@ -84,21 +84,29 @@ Every command prints one JSON object. `agentg <command> --help` documents its op
 | Command | What it does |
 | --- | --- |
 | `send <peer> [text]` | Sends text, or with an option a file, an album, a location, the account's contact, a dice or a poll, and collects the reaction |
-| `click <peer> [message-id] --text/--pos/--data` | Presses an inline or reply-keyboard button, including the ones that ask for the phone or a location, and collects the reaction |
-| `wait <peer> --after <id>` | Collects the messages after an id and their edits, for a reply that comes later |
+| `click <peer> [message-id] --text/--pos/--data` | Presses an inline or reply-keyboard button, including the ones that ask for the phone, a location or a chosen user or chat, and collects the reaction; a Mini App button returns the link Telegram opens |
+| `inline <peer> <bot> [query]` | Lists an inline bot's results for a query; `--pick <n>` sends one |
+| `vote <peer> [id]`, `react <peer> [id]` | Votes in a poll or puts a reaction on a message, and collects the reaction |
+| `edit`, `forward`, `delete` | Edits the account's own message, forwards messages to the chat, deletes messages |
+| `wait <peer> --after <id>` | Collects the messages after an id and the edits that arrive while it waits, for a reply that comes later |
 | `run <file or ->` | Runs a scenario of steps, see [Scenarios](#scenarios) |
-| `history <peer>` | A page of messages, oldest first; `--before <id>` and `--after <id>` page back and forward |
-| `bot-info <peer>` | Bot description, commands and menu button |
+| `history <peer>` | A page of messages, oldest first; `--before <id>` and `--after <id>` page back and forward, `--query` and `--from` filter |
+| `bot-info <peer>` | Bot description, commands, menu button and setup: groups, privacy mode, inline mode, main Mini App |
+| `mini-app <bot> [app]` | The link Telegram opens for a bot's Mini App, with this account's launch data |
+| `download <peer> [id]` | Saves the file or photo of a message, by default the newest one with a file, and prints its path |
 | `join`, `leave` | Joins or leaves a group or channel; a link that needs approval sends a join request |
 | `block`, `unblock` | Blocks or unblocks a bot, as Stop bot does in the app and Restart does without its `/start` |
-| `add-member`, `remove-member`, `promote`, `demote` | Manages a bot or user in a group |
-| `chat create/invite/delete` | Creates a test group or channel, makes an invite link, deletes a chat that `chat create` made |
+| `add-member`, `promote`, `demote` | Adds a bot or user to a group, gives or takes admin rights |
+| `remove-member`, `ban`, `unban` | Removes a member from a basic group; bans or unbans one in a supergroup or channel |
+| `members <chat> [user]` | Members with their status, rights and restrictions, or one user's membership |
+| `chat create/invite/delete` | Creates a group or channel for a test, makes an invite link, deletes a group or channel the account owns |
+| `chat topic/topics` | Creates a topic in a group with topics, lists the topics |
 | `chats` | The account's chats with ids |
 | `whoami` | The user behind the account |
 
 A peer is `@username`, a `t.me` link or a numeric id, negative ids included.
 
-`send`, `click` and `wait` collect what happens in the chat after the action, new, edited and deleted messages, until it has been quiet for `--settle` seconds (1 by default) or `--timeout` (15) runs out. `--expect <text>` returns as soon as a message contains the text and fails with exit code 7 otherwise; `--expect-silence` succeeds only when nothing happens.
+`send`, `click`, `wait` and the other commands that act in a chat collect what happens there after the action, new, edited and deleted messages and reactions, until it has been quiet for `--settle` seconds (1 by default) or `--timeout` (15) runs out. `--expect <text>` returns as soon as a message or a button's toast contains the text and fails with exit code 7 otherwise; `--expect-silence` succeeds only when nothing happens. Before a command reports quiet or a timeout it reads the chat once more, so a reply still counts when Telegram never pushed it.
 
 ### Scenarios
 
@@ -169,24 +177,25 @@ A new account logs in through the default app, or through the one `agentg login 
 
 | Path | Content |
 | --- | --- |
-| `~/.config/agentg/config.json` | Apps with their credentials, the default app and account, the accounts with the app of each |
+| `~/.config/agentg/config.json` | Apps with their credentials, the default app and account, the accounts with the app of each, the folders the skill was installed to |
 | `~/.local/share/agentg/sessions/<name>.session` | Telethon session: the login key and the peer cache |
 | `~/.local/share/agentg/sessions/<name>.machine.json` | The machine the session belongs to |
 | `~/.local/share/agentg/sessions/<name>.lock` | Per-account lock |
 | `~/.local/share/agentg/sessions/<name>.login.json` | Code hash between the login steps |
 | `~/.local/state/agentg/agentg.log` | Log of what each command did |
+| `~/.cache/agentg/downloads/` | Files that `download` saved without `--out` |
 
 agentg creates them with mode 0600 in directories with mode 0700. A session file gives full access to the account without the two-step verification password, and `config.json` holds the `api_hash` of every app and the phone numbers of the accounts, so keep both out of git, dotfiles and synced backups.
 
 ### Log
 
-Every command appends to `~/.local/state/agentg/agentg.log` (under `$XDG_STATE_HOME` when it is set), one `key=value` line per event: the command with its exit code and duration, the wait for the account lock, the connection, each update from the chat, fallback polls, how each wait ended, scenario steps and errors. Login codes, the api_hash, the texts given to `send` and the expected texts are masked, and message texts are left out. `AGENTG_LOG=debug` keeps the sent and expected texts and adds the texts of the collected messages. When the file grows past 10 MB, the next command moves it to `agentg.log.1`.
+Every command appends to `~/.local/state/agentg/agentg.log` (under `$XDG_STATE_HOME` when it is set), one `key=value` line per event: the command with its exit code and duration, the wait for the account lock, the connection, each update from the chat, fallback polls, how each wait ended, scenario steps and errors. The command line keeps the sent and expected texts, and each collected message is logged with its text. Login codes and the api_hash are masked. A command line that agentg rejects is logged by its subcommand alone, since a mistyped option could carry a secret; `AGENTG_LOG=debug` logs it whole and adds Telethon's own messages. When the file grows past 10 MB, the next command moves it to `agentg.log.1`.
 
 ### One session, one client
 
 Telegram revokes a session that two clients use at the same time (`AUTH_KEY_DUPLICATED`), which logs the account out. agentg guards against it in two ways:
 
-- Each call holds an exclusive lock on its account and records in the lock file its pid, its command line and when it expects to finish: its `--timeout` plus 30 seconds, or ten minutes plus 30 seconds for `login`, which may wait for a QR scan or a typed code. A call for the same account waits until then. If the holder runs past that time, the waiting call fails with exit code 6 and names the holder. The kernel releases the lock when a process dies, and a record left by a dead process is ignored.
+- Each call holds an exclusive lock on its account and records in the lock file its pid, its command line and when it expects to finish: its `--timeout` plus 30 seconds, the timeouts of all the steps together plus 30 seconds for `run`, 30 seconds for a call that collects no reaction, or ten minutes plus 30 seconds for `login`, which may wait for a QR scan or a typed code. A call for the same account waits until then. A scenario with several accounts takes their locks together: while one of them is busy it holds none, and its time counts from the moment it has them all. If the holder runs past that time, the waiting call fails with exit code 6 and names the holder. The kernel releases the lock when a process dies, and a record left by a dead process is ignored.
 - A session records the machine it was created on. agentg refuses a session file copied to another machine, and `agentg account remove` deletes such a copy without logging out, so the original keeps working.
 
 Log in separately on each machine instead of copying sessions.

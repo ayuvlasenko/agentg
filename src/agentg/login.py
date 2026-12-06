@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import click
 import qrcode
 from telethon import TelegramClient, errors
+from telethon.tl import types
 
 from agentg import accounts, log
 from agentg.accounts import Account
@@ -50,9 +51,7 @@ async def sign_in(
         user = await client.sign_in(password=password)
 
     accounts.clear_pending_login(account)
-    accounts.record_user(account, user, app_name)
-    log.note("authorized", account=account.name, user_id=user.id)
-    return {"status": "authorized", "account": account.name, "user": serialize_entity(user)}
+    return _authorized(account, user, app_name, "code")
 
 
 async def interactive_login(
@@ -90,9 +89,7 @@ async def qr_login(client: TelegramClient, account: Account, app_name: str, pass
         except errors.SessionPasswordNeededError:
             return await sign_in(client, account, app_name, None, password or ask_password(account))
 
-        accounts.record_user(account, user, app_name)
-        log.note("authorized", account=account.name, user_id=user.id, method="qr")
-        return {"status": "authorized", "account": account.name, "user": serialize_entity(user)}
+        return _authorized(account, user, app_name, "qr")
 
     raise AgentgError(
         "qr_expired", f"Nobody scanned the QR code. Run again: agentg login {account.name} --qr"
@@ -128,8 +125,12 @@ def password_required(account: Account) -> NotAuthorized:
 
 
 async def authorized_status(client: TelegramClient, account: Account, app_name: str) -> dict:
-    user = await client.get_me()
+    return _authorized(account, await client.get_me(), app_name, "session")
+
+
+def _authorized(account: Account, user: types.User, app_name: str, method: str) -> dict:
     accounts.record_user(account, user, app_name)
+    log.note("authorized", account=account.name, user_id=user.id, method=method)
     return {"status": "authorized", "account": account.name, "user": serialize_entity(user)}
 
 

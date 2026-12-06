@@ -1,5 +1,6 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from telethon import errors, utils
@@ -33,10 +34,14 @@ class FakeTelegram:
         return GROUP if peer == "@group" else BOT
 
     async def get_entity(self, peer):
-        return self.entities[peer.channel_id]
+        if isinstance(peer, str):
+            peer = await self.get_input_entity(peer)
+        if isinstance(peer, types.InputPeerChannel):
+            return self.entities.get(peer.channel_id) or channel(peer.channel_id)
+        return self.entities.get(peer.user_id) or types.User(id=peer.user_id, access_hash=peer.access_hash)
 
     async def get_peer_id(self, peer):
-        return utils.get_peer_id(peer)
+        return 1 if isinstance(peer, types.InputPeerSelf) else utils.get_peer_id(peer)
 
     async def kick_participant(self, chat, user):
         self.requests.append(("kick", chat, user))
@@ -81,7 +86,7 @@ def test_invite_link_is_accepted_and_names_the_chat_with_its_id():
         "membership": "joined",
         "chat": {"id": -1000000000077, "title": "Test group", "type": "group"},
     }
-    assert joined.join_message_id == 41
+    assert joined.after == 41
 
 
 def test_reaction_after_joining_is_collected_after_the_join_message(monkeypatch):
@@ -190,7 +195,9 @@ def test_basic_group_refuses_separate_rights():
 
 def test_bot_added_with_a_start_parameter_is_started_in_the_group():
     invited = types.messages.InvitedUsers(updates=types.Updates([], [], [], None, 0), missing_invitees=[])
-    telegram = FakeTelegram({functions.channels.InviteToChannelRequest: invited})
+    telegram = FakeTelegram(
+        {functions.channels.InviteToChannelRequest: invited}, {500: types.User(id=500, bot=True)}
+    )
 
     payload = asyncio.run(membership.add_member(telegram, GROUP, BOT, None, start="ref42"))
 
@@ -200,13 +207,13 @@ def test_bot_added_with_a_start_parameter_is_started_in_the_group():
     assert payload == {"added": True, "started": "ref42"}
 
 
-def test_a_start_parameter_telegram_would_refuse_is_rejected_before_the_bot_is_added():
-    telegram = FakeTelegram()
+def test_user_named_with_a_start_parameter_is_not_added_since_only_a_bot_starts():
+    telegram = FakeTelegram(entities={500: types.User(id=500, first_name="Jane")})
 
     with pytest.raises(AgentgError) as error:
-        asyncio.run(membership.add_member(telegram, GROUP, BOT, None, start="x" * 65))
+        asyncio.run(membership.add_member(telegram, GROUP, BOT, None, start="ref42"))
 
-    assert error.value.code == "invalid_start"
+    assert error.value.code == "not_a_bot"
     assert telegram.requests == []
 
 
@@ -231,6 +238,17 @@ def test_private_chat_cannot_be_left_or_managed():
 
     assert error.value.code == "not_a_group"
     assert telegram.requests == []
+
+
+def test_joining_an_unknown_username_fails_with_peer_not_found():
+    class NoSuchUsername(FakeTelegram):
+        async def get_input_entity(self, peer):
+            raise ValueError(f'No user has "{peer}" as username')
+
+    with pytest.raises(AgentgError) as raised:
+        asyncio.run(membership.join(NoSuchUsername(), "@nobody"))
+
+    assert raised.value.code == "peer_not_found"
 
 
 def test_join_that_a_bot_mini_app_must_approve_names_the_bot():
@@ -278,6 +296,27 @@ def test_reaction_to_a_join_without_a_join_message_counts_from_the_join_time(mon
     asyncio.run(membership.join_chat(telegram, "https://t.me/+AbCdEf", Waiting(5, 1, expect="Welcome")))
 
     assert waits == [40]
+
+
+def test_reaction_to_a_public_join_without_a_join_message_counts_from_what_was_there_before_it(monkeypatch):
+    telegram = FakeTelegram({functions.channels.JoinChannelRequest: joined_without_a_message(SENT_AT)})
+    in_the_join_second = [make_message(41, "posted just before the join"), make_message(40, "older")]
+    waits = []
+
+    async def get_messages(peer, limit, offset_date=None):
+        assert not telegram.requests
+        return in_the_join_second[:limit]
+
+    async def wait_for(client, peer, after, waiting):
+        waits.append(after)
+        return {"status": "ok", "changes": [], "last_id": after}
+
+    telegram.get_messages = get_messages
+    monkeypatch.setattr(membership, "wait_for", wait_for)
+
+    asyncio.run(membership.join_chat(telegram, "@group", Waiting(5, 1, expect="Welcome")))
+
+    assert waits == [41]
 
 
 @pytest.mark.parametrize(
@@ -331,153 +370,140 @@ def test_reaction_to_an_approved_join_request_counts_from_the_join_time(monkeypa
     assert waits == [40]
 
 
-def participant(rights: types.ChatBannedRights | None) -> types.channels.ChannelParticipant:
-    if rights is None:
-        found = types.ChannelParticipant(user_id=500, date=None)
-    else:
-        found = types.ChannelParticipantBanned(
-            peer=types.PeerUser(500), kicked_by=1, date=None, banned_rights=rights
-        )
-    return types.channels.ChannelParticipant(participant=found, chats=[], users=[])
-
-
-def rights_sent(telegram: FakeTelegram) -> list[types.ChatBannedRights]:
-    return [
-        request.banned_rights
-        for request in telegram.requests
-        if isinstance(request, functions.channels.EditBannedRequest)
-    ]
-
-
-def test_member_is_removed_and_can_come_back():
-    telegram = FakeTelegram({functions.channels.GetParticipantRequest: participant(None)})
-
-    payload = asyncio.run(membership.remove_member(telegram, GROUP, BOT, None))
-
-    assert payload == {"removed": True}
-    assert rights_sent(telegram) == [
-        types.ChatBannedRights(until_date=None, view_messages=True),
-        types.ChatBannedRights(until_date=None),
-    ]
-
-
-def test_removal_puts_the_restrictions_back_with_the_unban():
-    muted = types.ChatBannedRights(until_date=None, send_messages=True)
-    telegram = FakeTelegram({functions.channels.GetParticipantRequest: participant(muted)})
-
-    asyncio.run(membership.remove_member(telegram, GROUP, BOT, None))
-
-    assert rights_sent(telegram) == [types.ChatBannedRights(until_date=None, view_messages=True), muted]
-
-
-def test_removal_drops_a_restriction_that_ends_too_soon_to_set_again():
-    ending = types.ChatBannedRights(until_date=datetime.now(UTC) + timedelta(seconds=10), send_messages=True)
-    telegram = FakeTelegram({functions.channels.GetParticipantRequest: participant(ending)})
-
-    asyncio.run(membership.remove_member(telegram, GROUP, BOT, None))
-
-    assert rights_sent(telegram)[-1] == types.ChatBannedRights(until_date=None)
-
-
-def test_removal_leaves_a_banned_user_banned():
-    banned = types.ChatBannedRights(until_date=None, view_messages=True)
-    telegram = FakeTelegram({functions.channels.GetParticipantRequest: participant(banned)})
-
-    payload = asyncio.run(membership.remove_member(telegram, GROUP, BOT, None))
-
-    assert payload == {"removed": True, "banned": True}
-    assert rights_sent(telegram) == []
-
-
-class RestoreFails(FakeTelegram):
-    async def __call__(self, request):
-        if (
-            isinstance(request, functions.channels.EditBannedRequest)
-            and not request.banned_rights.view_messages
-        ):
-            raise ConnectionError("connection lost")
-        return await super().__call__(request)
-
-
-def test_retry_after_an_interrupted_removal_puts_back_the_original_restrictions():
-    muted = types.ChatBannedRights(until_date=None, send_messages=True)
-    banned = types.ChatBannedRights(until_date=None, view_messages=True)
-    interrupted = RestoreFails({functions.channels.GetParticipantRequest: participant(muted)})
-    with pytest.raises(ConnectionError):
-        asyncio.run(membership.remove_member(interrupted, GROUP, BOT, None))
-    retry = FakeTelegram({functions.channels.GetParticipantRequest: participant(banned)})
-    later = FakeTelegram({functions.channels.GetParticipantRequest: participant(banned)})
-
-    retried = asyncio.run(membership.remove_member(retry, GROUP, BOT, None))
-    removed_again = asyncio.run(membership.remove_member(later, GROUP, BOT, None))
-
-    assert retried == {"removed": True}
-    assert rights_sent(retry) == [banned, muted]
-    assert removed_again == {"removed": True, "banned": True}
-
-
-def test_refused_ban_leaves_no_record_that_would_lift_a_later_ban():
-    muted = types.ChatBannedRights(until_date=None, send_messages=True)
-    banned = types.ChatBannedRights(until_date=None, view_messages=True)
-    refused = FakeTelegram(
-        {
-            functions.channels.GetParticipantRequest: participant(muted),
-            functions.channels.EditBannedRequest: errors.ChatAdminRequiredError(request=None),
-        }
-    )
-    with pytest.raises(errors.ChatAdminRequiredError):
-        asyncio.run(membership.remove_member(refused, GROUP, BOT, None))
-    later = FakeTelegram({functions.channels.GetParticipantRequest: participant(banned)})
-
-    payload = asyncio.run(membership.remove_member(later, GROUP, BOT, None))
-
-    assert payload == {"removed": True, "banned": True}
-    assert rights_sent(later) == []
-
-
-def test_record_of_an_interrupted_removal_yields_to_rights_changed_since():
-    muted = types.ChatBannedRights(until_date=None, send_messages=True)
-    no_links = types.ChatBannedRights(until_date=None, embed_links=True)
-    interrupted = RestoreFails({functions.channels.GetParticipantRequest: participant(muted)})
-    with pytest.raises(ConnectionError):
-        asyncio.run(membership.remove_member(interrupted, GROUP, BOT, None))
-    changed = FakeTelegram({functions.channels.GetParticipantRequest: participant(no_links)})
-
-    asyncio.run(membership.remove_member(changed, GROUP, BOT, None))
-
-    assert rights_sent(changed)[-1] == no_links
-
-
-def test_someone_elses_timed_ban_is_not_taken_for_an_interrupted_removal():
-    muted = types.ChatBannedRights(until_date=None, send_messages=True)
-    timed_ban = types.ChatBannedRights(until_date=datetime.now(UTC) + timedelta(days=1), view_messages=True)
-    banned = types.ChatBannedRights(until_date=None, view_messages=True)
-    interrupted = RestoreFails({functions.channels.GetParticipantRequest: participant(muted)})
-    with pytest.raises(ConnectionError):
-        asyncio.run(membership.remove_member(interrupted, GROUP, BOT, None))
-    moderated = FakeTelegram({functions.channels.GetParticipantRequest: participant(timed_ban)})
-    later = FakeTelegram({functions.channels.GetParticipantRequest: participant(banned)})
-
-    during_the_ban = asyncio.run(membership.remove_member(moderated, GROUP, BOT, None))
-    after_it = asyncio.run(membership.remove_member(later, GROUP, BOT, None))
-
-    assert during_the_ban == after_it == {"removed": True, "banned": True}
-    assert rights_sent(moderated) == rights_sent(later) == []
-
-
-def test_restriction_that_telegram_dates_to_zero_is_kept_as_permanent():
-    forever = types.ChatBannedRights(until_date=datetime.fromtimestamp(0, UTC), send_messages=True)
-    telegram = FakeTelegram({functions.channels.GetParticipantRequest: participant(forever)})
-
-    asyncio.run(membership.remove_member(telegram, GROUP, BOT, None))
-
-    assert rights_sent(telegram)[-1] == forever
-
-
-def test_member_of_a_basic_group_is_removed_without_a_ban_check():
+def test_member_is_removed_from_a_basic_group_only():
     telegram = FakeTelegram()
 
     payload = asyncio.run(membership.remove_member(telegram, BASIC_GROUP, BOT, None))
+    with pytest.raises(AgentgError) as error:
+        asyncio.run(membership.remove_member(telegram, GROUP, BOT, None))
 
     assert payload == {"removed": True}
-    assert telegram.requests == [("kick", BASIC_GROUP, BOT)]
+    assert [type(request) for request in telegram.requests] == [functions.messages.DeleteChatUserRequest]
+    assert (telegram.requests[0].chat_id, telegram.requests[0].user_id) == (55, BOT)
+    assert error.value.code == "needs_basic_group"
+
+
+def test_ban_and_unban_each_set_the_rights_once_in_a_supergroup_only():
+    telegram = FakeTelegram()
+
+    banned = asyncio.run(membership.ban(telegram, GROUP, BOT, None))
+    unbanned = asyncio.run(membership.unban(telegram, GROUP, BOT, None))
+    with pytest.raises(AgentgError) as error:
+        asyncio.run(membership.ban(telegram, BASIC_GROUP, BOT, None))
+
+    assert (banned, unbanned) == ({"banned": True}, {"banned": False})
+    assert [request.banned_rights for request in telegram.requests] == [
+        types.ChatBannedRights(until_date=None, view_messages=True),
+        types.ChatBannedRights(until_date=None),
+    ]
+    assert error.value.code == "needs_supergroup"
+    assert 'remove-member ("remove_member" in a scenario)' in str(error.value)
+
+
+def users(*ids: int) -> list[types.User]:
+    return [types.User(id=user_id, first_name=f"User {user_id}", bot=user_id >= 500) for user_id in ids]
+
+
+def channel_members(count: int) -> types.channels.ChannelParticipants:
+    restrictions = types.ChatBannedRights(until_date=SENT_AT + timedelta(days=1), send_messages=True)
+    return types.channels.ChannelParticipants(
+        count=count,
+        participants=[
+            types.ChannelParticipantCreator(user_id=1, admin_rights=types.ChatAdminRights(change_info=True)),
+            types.ChannelParticipantAdmin(
+                user_id=2,
+                promoted_by=1,
+                date=SENT_AT,
+                admin_rights=types.ChatAdminRights(ban_users=True, other=True),
+                rank="Mod",
+            ),
+            types.ChannelParticipantBanned(
+                peer=types.PeerUser(3), kicked_by=2, date=SENT_AT, banned_rights=restrictions
+            ),
+            types.ChannelParticipant(user_id=500, date=SENT_AT),
+        ],
+        chats=[],
+        users=users(1, 2, 3, 500),
+    )
+
+
+def test_members_of_a_supergroup_come_with_status_rights_and_restrictions():
+    telegram = FakeTelegram({functions.channels.GetParticipantsRequest: channel_members(count=10)})
+
+    page = asyncio.run(membership.list_members(telegram, GROUP, "all", None, 4, 0))
+    searched = asyncio.run(membership.list_members(telegram, GROUP, "all", "user", 4, 4))
+
+    assert [(member["user"]["id"], member["status"]) for member in page["members"]] == [
+        (1, "creator"),
+        (2, "admin"),
+        (3, "restricted"),
+        (500, "member"),
+    ]
+    assert page["members"][1]["rights"] == ["restrict_members", "manage_chat"]
+    assert page["members"][1]["rank"] == "Mod"
+    assert page["members"][2]["restrictions"] == ["send_messages"]
+    assert page["members"][2]["until"] == (SENT_AT + timedelta(days=1)).isoformat()
+    assert (page["more"], page["next"]) == (True, 4)
+    assert isinstance(telegram.requests[0].filter, types.ChannelParticipantsRecent)
+    assert telegram.requests[1].filter == types.ChannelParticipantsSearch("user")
+    assert telegram.requests[1].offset == 4
+    assert searched["next"] == 8
+
+
+def test_one_membership_shows_a_ban_and_a_user_who_never_joined():
+    banned = types.channels.ChannelParticipant(
+        participant=types.ChannelParticipantBanned(
+            peer=types.PeerUser(3),
+            kicked_by=2,
+            date=SENT_AT,
+            banned_rights=types.ChatBannedRights(until_date=None, view_messages=True),
+            left=True,
+        ),
+        chats=[],
+        users=users(3),
+    )
+    found = FakeTelegram({functions.channels.GetParticipantRequest: banned})
+    absent = FakeTelegram(
+        {functions.channels.GetParticipantRequest: errors.UserNotParticipantError(request=None)},
+        entities={77: users(4)[0]},
+    )
+
+    member = asyncio.run(membership.member_status(found, GROUP, BOT))
+    stranger = asyncio.run(membership.member_status(absent, GROUP, types.InputPeerChannel(77, 0)))
+
+    assert member == {
+        "user": {"id": 3, "name": "User 3"},
+        "status": "banned",
+        "left": True,
+        "date": SENT_AT.isoformat(),
+    }
+    assert stranger == {"user": {"id": 4, "name": "User 4"}, "status": "not_member"}
+
+
+def test_basic_group_members_are_filtered_and_paged_locally():
+    participants = types.ChatParticipants(
+        chat_id=55,
+        participants=[
+            types.ChatParticipantCreator(user_id=1),
+            types.ChatParticipantAdmin(user_id=2, inviter_id=1, date=SENT_AT),
+            types.ChatParticipant(user_id=500, inviter_id=1, date=SENT_AT),
+            types.ChatParticipant(user_id=501, inviter_id=1, date=SENT_AT),
+        ],
+        version=1,
+    )
+    full = SimpleNamespace(
+        full_chat=SimpleNamespace(participants=participants), users=users(1, 2, 500, 501), chats=[]
+    )
+    telegram = FakeTelegram({functions.messages.GetFullChatRequest: full})
+
+    admins = asyncio.run(membership.list_members(telegram, BASIC_GROUP, "admins", None, 30, 0))
+    bots = asyncio.run(membership.list_members(telegram, BASIC_GROUP, "bots", "user 50", 1, 0))
+    rest = asyncio.run(membership.list_members(telegram, BASIC_GROUP, "bots", "user 50", 1, bots["next"]))
+    lookup = asyncio.run(membership.member_status(telegram, BASIC_GROUP, types.InputPeerUser(501, 0)))
+    myself = asyncio.run(membership.member_status(telegram, BASIC_GROUP, types.InputPeerSelf()))
+
+    assert [member["status"] for member in admins["members"]] == ["creator", "admin"]
+    assert [member["user"]["id"] for member in bots["members"] + rest["members"]] == [500, 501]
+    assert (bots["more"], rest["more"]) == (True, False)
+    assert lookup["status"] == "member"
+    assert myself["status"] == "creator"

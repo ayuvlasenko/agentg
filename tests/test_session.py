@@ -4,11 +4,14 @@ import time
 from functools import partial
 
 import pytest
+from telethon import TelegramClient, errors
+from telethon.client import users
+from telethon.network import MTProtoSender
 from telethon.tl import types
 
 from agentg import accounts, session
 from agentg.accounts import Account
-from agentg.errors import AgentgError
+from agentg.errors import AgentgError, describe_error
 from agentg.session import open_client, open_login
 
 
@@ -19,8 +22,8 @@ class RecordingClient:
     async def connect(self):
         pass
 
-    async def is_user_authorized(self):
-        return True
+    async def __call__(self, request):
+        return None
 
     async def disconnect(self):
         pass
@@ -60,6 +63,23 @@ def test_login_through_another_app_is_refused_under_the_account_lock_before_conn
         asyncio.run(connect())
 
     assert mismatch.value.code == "app_mismatch"
+    assert connections == []
+
+
+def test_login_under_a_name_taken_in_another_case_is_refused_under_the_lock_before_connecting(monkeypatch):
+    connections = []
+    monkeypatch.setattr(session, "TelegramClient", partial(RecordingClient, connections))
+    accounts.add_app("main", 1, "main-hash")
+    accounts.record_user(Account("Alice"), types.User(id=1), "main")
+
+    async def connect():
+        async with open_login(Account("alice"), None):
+            pass
+
+    with pytest.raises(AgentgError) as taken:
+        asyncio.run(connect())
+
+    assert taken.value.code == "account_name_taken"
     assert connections == []
 
 
@@ -104,3 +124,120 @@ def test_a_call_queued_behind_a_login_waits_for_it_instead_of_failing(monkeypatc
     login.join()
 
     assert waited >= 0.2
+
+
+class AnsweringClient:
+    def __init__(self, answer: Exception, session_path, api_id, api_hash, **options):
+        self.answer = answer
+
+    async def connect(self):
+        pass
+
+    async def __call__(self, request):
+        raise self.answer
+
+    async def disconnect(self):
+        pass
+
+
+def test_new_session_is_bound_to_this_machine_before_its_file_appears(monkeypatch):
+    bound_first = []
+
+    class SessionWritingClient(RecordingClient):
+        def __init__(self, connections: list, session_path, *args, **options):
+            bound_first.append(Account("alice").binding_file.exists())
+            Account("alice").session_file.write_text("auth key")
+
+    monkeypatch.setattr(session, "TelegramClient", partial(SessionWritingClient, []))
+    accounts.add_app("main", 1, "main-hash")
+
+    asyncio.run(log_in_again(Account("alice")))
+
+    assert bound_first == [True]
+    assert accounts.session_origin(Account("alice")) is None
+
+
+def logged_in_account(monkeypatch, answer: Exception) -> Account:
+    monkeypatch.setattr(session, "TelegramClient", partial(AnsweringClient, answer))
+    alice = Account("alice")
+    accounts.add_app("main", 1, "main-hash")
+    accounts.record_user(alice, types.User(id=1), "main")
+    accounts.sessions_dir().mkdir(parents=True)
+    alice.session_file.write_text("auth key")
+    accounts.bind_session(alice)
+    return alice
+
+
+async def log_in_again(account: Account) -> None:
+    async with open_login(account, None, reset_if_unauthorized=True):
+        pass
+
+
+async def use(account: Account) -> None:
+    async with open_client(account):
+        pass
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        errors.AuthKeyUnregisteredError(request=None),
+        errors.SessionRevokedError(request=None),
+        errors.UserDeactivatedError(request=None),
+        errors.AuthKeyDuplicatedError(request=None),
+    ],
+)
+def test_session_telegram_no_longer_accepts_counts_as_logged_out(monkeypatch, refusal):
+    alice = logged_in_account(monkeypatch, refusal)
+
+    with pytest.raises(AgentgError) as raised:
+        asyncio.run(use(alice))
+    asyncio.run(log_in_again(alice))
+
+    assert raised.value.code == "not_authorized"
+    assert not alice.session_file.exists()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        errors.FloodWaitError(request=None, capture=30),
+        errors.BadRequestError(request=None, message="CONNECTION_NOT_INITED"),
+        ValueError("Request was unsuccessful 5 time(s)"),
+        errors.AuthKeyNotFound(),
+    ],
+)
+def test_failed_login_check_is_not_taken_for_a_logged_out_session(monkeypatch, failure):
+    alice = logged_in_account(monkeypatch, failure)
+
+    with pytest.raises(type(failure)):
+        asyncio.run(use(alice))
+    with pytest.raises(type(failure)):
+        asyncio.run(log_in_again(alice))
+
+    assert alice.session_file.read_text() == "auth key"
+
+
+def test_command_fails_with_telegrams_own_error_when_its_server_keeps_failing(monkeypatch):
+    def failing_send(sender, request, ordered=False):
+        failed = asyncio.get_running_loop().create_future()
+        failed.set_exception(errors.RpcCallFailError(request=request))
+        return failed
+
+    async def connected(client):
+        pass
+
+    async def at_once(seconds):
+        pass
+
+    monkeypatch.setattr(MTProtoSender, "send", failing_send)
+    monkeypatch.setattr(TelegramClient, "connect", connected)
+    monkeypatch.setattr(users.asyncio, "sleep", at_once)
+    alice = Account("alice")
+    accounts.add_app("main", 1, "main-hash")
+    accounts.record_user(alice, types.User(id=1), "main")
+
+    with pytest.raises(errors.RPCError) as raised:
+        asyncio.run(use(alice))
+
+    assert describe_error(raised.value)[0]["error"] == "rpc_call_fail"

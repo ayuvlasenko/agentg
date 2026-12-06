@@ -7,7 +7,7 @@ import socket
 import subprocess
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +34,10 @@ def config_file() -> Path:
 
 def sessions_dir() -> Path:
     return _xdg_dir("XDG_DATA_HOME", ".local/share") / "agentg" / "sessions"
+
+
+def downloads_dir() -> Path:
+    return _xdg_dir("XDG_CACHE_HOME", ".cache") / "agentg" / "downloads"
 
 
 def _xdg_dir(variable: str, fallback: str) -> Path:
@@ -199,6 +203,16 @@ def account_named(name: str) -> Account:
     return Account(name)
 
 
+def refuse_a_name_taken_in_another_case(account: Account) -> None:
+    for known in load_config()["accounts"]:
+        if known != account.name and known.casefold() == account.name.casefold():
+            raise AgentgError(
+                "account_name_taken",
+                f"Account {known!r} exists, and a name that differs from it only in case would share "
+                f"its session on a disk that ignores case. Use {known!r} or another name",
+            )
+
+
 def resolve_account(name: str | None) -> Account:
     return Account(_existing_account(load_config(), name))
 
@@ -236,41 +250,13 @@ def record_user(account: Account, user: types.User, app_name: str) -> None:
             config["default_account"] = account.name
 
 
-def record_test_chat(account: Account, chat_id: int) -> None:
+def record_skill_folder(folder: Path) -> None:
     with editing_config() as config:
-        entry = config["accounts"].setdefault(account.name, {})
-        entry["test_chats"] = [*entry.get("test_chats", []), chat_id]
+        config["skill_folders"] = sorted({*config.get("skill_folders", []), str(folder)})
 
 
-def start_removal(chat_id: int, user_id: int, restrictions: dict) -> None:
-    with editing_config() as config:
-        config.setdefault("unfinished_removals", {})[f"{chat_id}:{user_id}"] = restrictions
-
-
-def unfinished_removal(chat_id: int, user_id: int) -> dict | None:
-    return load_config().get("unfinished_removals", {}).get(f"{chat_id}:{user_id}")
-
-
-def forget_removal(chat_id: int, user_id: int) -> None:
-    with editing_config() as config:
-        unfinished = config.get("unfinished_removals", {})
-        unfinished.pop(f"{chat_id}:{user_id}", None)
-        if not unfinished:
-            config.pop("unfinished_removals", None)
-
-
-def known_test_chats(account: Account) -> list[int]:
-    return load_config()["accounts"].get(account.name, {}).get("test_chats", [])
-
-
-def forget_test_chat(account: Account, chat_id: int) -> None:
-    with editing_config() as config:
-        entry = config["accounts"].setdefault(account.name, {})
-        remaining = [known for known in entry.get("test_chats", []) if known != chat_id]
-        if remaining:
-            entry["test_chats"] = remaining
-        else:
-            entry.pop("test_chats", None)
+def skill_folders() -> list[Path]:
+    return [Path(folder) for folder in load_config().get("skill_folders", [])]
 
 
 def list_accounts() -> list[dict]:
@@ -306,21 +292,21 @@ def forget_account(account: Account) -> None:
 
 
 @contextmanager
-def locked(account: Account, hold_seconds: float = 0) -> Iterator[None]:
+def locked(*held: Account, hold_seconds: float = 0) -> Iterator[None]:
     sessions_dir().mkdir(parents=True, exist_ok=True)
     unknown_holder_deadline = time.time() + UNKNOWN_HOLDER_WAIT_SECONDS
-    descriptor = os.open(account.lock_file, os.O_RDWR | os.O_CREAT, 0o600)
-    with os.fdopen(descriptor, "r+") as lock:
+    with ExitStack() as opened:
+        locks = {account: opened.enter_context(_open_lock(account)) for account in held}
         started = time.monotonic()
-        holder = None
-        while not _try_lock(lock):
-            holder = _read_holder(account) or holder
+        holders: dict[Account, dict | None] = {}
+        while (busy := _lock_all(locks)) is not None:
+            holder = holders[busy] = _read_holder(busy) or holders.get(busy)
             deadline = holder["deadline"] if holder else unknown_holder_deadline
             if time.time() >= deadline:
-                log.note("account_busy", account=account.name, holder_pid=holder and holder["pid"])
+                log.note("account_busy", account=busy.name, holder_pid=holder and holder["pid"])
                 raise AccountBusy(
                     "account_busy",
-                    f"Account {account.name!r} is held by another agentg call past its expected end. "
+                    f"Account {busy.name!r} is held by another agentg call past its expected end. "
                     "Retry later.",
                     holder=_describe_holder(holder),
                 )
@@ -328,13 +314,33 @@ def locked(account: Account, hold_seconds: float = 0) -> Iterator[None]:
 
         waited = time.monotonic() - started
         if waited >= LOCK_RETRY_SECONDS:
-            log.note("lock_waited", account=account.name, took=waited, holder_pid=holder and holder["pid"])
-        _write_holder(lock, hold_seconds)
+            for account, holder in holders.items():
+                log.note(
+                    "lock_waited", account=account.name, took=waited, holder_pid=holder and holder["pid"]
+                )
+        for lock in locks.values():
+            _write_holder(lock, hold_seconds)
         try:
             yield
         finally:
-            lock.seek(0)
-            lock.truncate()
+            for lock in locks.values():
+                lock.seek(0)
+                lock.truncate()
+
+
+def _open_lock(account: Account) -> TextIO:
+    return os.fdopen(os.open(account.lock_file, os.O_RDWR | os.O_CREAT, 0o600), "r+")
+
+
+def _lock_all(locks: dict[Account, TextIO]) -> Account | None:
+    taken = []
+    for account, lock in locks.items():
+        if not _try_lock(lock):
+            for earlier in taken:
+                fcntl.flock(earlier, fcntl.LOCK_UN)
+            return account
+        taken.append(lock)
+    return None
 
 
 def _try_lock(lock: TextIO) -> bool:

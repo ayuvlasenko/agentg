@@ -6,7 +6,6 @@ from pathlib import Path
 
 ROTATE_BYTES = 10 * 1024 * 1024
 SECRET_OPTIONS = ("--code", "--api-hash")
-CONTENT_OPTIONS = ("--expect", "--expect-button", "--poll", "--option")
 HIDDEN = "***"
 
 logger = logging.getLogger("agentg")
@@ -45,7 +44,7 @@ def setup(argv: list[str]) -> None:
         logging.Formatter(f"%(asctime)s pid={os.getpid()} cmd=%(cmd)s %(message)s", "%Y-%m-%dT%H:%M:%S")
     )
     logger.addHandler(handler)
-    logger.setLevel(logging.DEBUG if debug else logging.INFO)
+    logger.setLevel(logging.INFO)
 
     telethon = logging.getLogger("telethon")
     telethon.addHandler(handler)
@@ -58,38 +57,25 @@ def setup(argv: list[str]) -> None:
     warnings.propagate = False
 
 
-def masked(argv: list[str], options: tuple[str, ...] = SECRET_OPTIONS) -> list[str]:
+def masked(argv: list[str]) -> list[str]:
     result = []
     hide_next = False
     for argument in argv:
         if hide_next:
             result.append(HIDDEN)
             hide_next = False
-        elif argument in options:
+        elif argument in SECRET_OPTIONS:
             result.append(argument)
             hide_next = True
-        elif argument.startswith(tuple(f"{option}=" for option in options)):
+        elif argument.startswith(tuple(f"{option}=" for option in SECRET_OPTIONS)):
             result.append(argument.split("=", 1)[0] + "=" + HIDDEN)
         else:
             result.append(argument)
     return result
 
 
-def reveal(*secrets: str | None) -> None:
-    if not _revealed[0]:
-        _command[:] = masked(_command, CONTENT_OPTIONS)
-        _hide(*secrets)
+def reveal() -> None:
     _revealed[0] = True
-
-
-def _hide(*values: str | None) -> None:
-    secrets = {value for value in values if value}
-    for index, argument in enumerate(_command):
-        option, separator, value = argument.partition("=")
-        if argument in secrets:
-            _command[index] = HIDDEN
-        elif separator and option.startswith("--") and value in secrets:
-            _command[index] = f"{option}={HIDDEN}"
 
 
 def command_line() -> str:
@@ -98,10 +84,6 @@ def command_line() -> str:
 
 def note(event: str, **fields) -> None:
     logger.info(_format(event, fields))
-
-
-def detail(event: str, **fields) -> None:
-    logger.debug(_format(event, fields))
 
 
 def _format(event: str, fields: dict) -> str:

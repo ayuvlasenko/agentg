@@ -1,7 +1,7 @@
 from telethon.tl import types
 from telethon.tl.custom import MessageButton
 
-from agentg.errors import AgentgError
+from agentg.errors import AgentgError, option
 from agentg.serialize import serialize_button
 
 CLICKABLE_TYPES = (
@@ -11,6 +11,13 @@ CLICKABLE_TYPES = (
     types.ButtonTypeDefault,
     types.ButtonTypeRequestPhone,
     types.ButtonTypeRequestGeoLocation,
+    types.ButtonTypeRequestPeer,
+    types.ButtonTypeSimpleWebView,
+    types.InlineButtonTypeUrlAuth,
+    types.InlineButtonTypeCopy,
+    types.InlineButtonTypeUserProfile,
+    types.InlineButtonTypeSwitchInline,
+    types.InlineButtonTypeWebView,
 )
 
 
@@ -39,7 +46,11 @@ def find_button(
         raise AgentgError("button_not_found", "No button matches", buttons=button_labels(rows))
     if len(matches) > 1:
         positions = [[row, column] for row, column, _ in matches]
-        raise AgentgError("button_ambiguous", "Several buttons match, use --pos", positions=positions)
+        raise AgentgError(
+            "button_ambiguous",
+            f"Several buttons match. Give the position of one with {option('pos')}",
+            positions=positions,
+        )
     return _clickable(matches[0][2])
 
 

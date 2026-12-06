@@ -74,6 +74,17 @@ def test_account_names_are_safe_file_names():
         accounts.account_named("../alice")
 
 
+def test_account_name_that_differs_from_a_known_one_only_in_case_is_refused():
+    accounts.record_user(Account("Alice"), types.User(id=1), "main")
+
+    with pytest.raises(AgentgError) as raised:
+        accounts.refuse_a_name_taken_in_another_case(Account("alice"))
+    accounts.refuse_a_name_taken_in_another_case(Account("Alice"))
+    accounts.refuse_a_name_taken_in_another_case(Account("bob"))
+
+    assert raised.value.code == "account_name_taken"
+
+
 def test_new_accounts_log_in_through_the_default_app_and_keep_their_own():
     alice, bob = Account("alice"), Account("bob")
     accounts.add_app("main", 1, "main-hash")
@@ -268,3 +279,53 @@ def test_removing_the_default_skips_accounts_that_never_finished_logging_in():
     accounts.forget_account(alice)
 
     assert accounts.load_config()["default_account"] == "carol"
+
+
+def test_call_for_several_accounts_holds_none_of_them_while_one_is_busy(monkeypatch):
+    monkeypatch.setattr(accounts, "HOLD_MARGIN_SECONDS", 0)
+    alice, bob = Account("alice"), Account("bob")
+    bob_held, bob_released, found_bob_busy = threading.Event(), threading.Event(), threading.Event()
+    deadlines = {}
+    lock_all = accounts._lock_all
+
+    def lock_all_and_tell_of_a_busy_one(locks):
+        busy = lock_all(locks)
+        if busy is not None:
+            found_bob_busy.set()
+        return busy
+
+    monkeypatch.setattr(accounts, "_lock_all", lock_all_and_tell_of_a_busy_one)
+
+    def hold_bob():
+        with accounts.locked(bob, hold_seconds=5):
+            bob_held.set()
+            bob_released.wait()
+
+    def hold_both():
+        with accounts.locked(alice, bob, hold_seconds=5):
+            deadlines.update(
+                {
+                    account.name: json.loads(account.lock_file.read_text())["deadline"]
+                    for account in (alice, bob)
+                }
+            )
+
+    holder = threading.Thread(target=hold_bob)
+    holder.start()
+    bob_held.wait()
+    scenario = threading.Thread(target=hold_both)
+    scenario.start()
+    found_bob_busy.wait()
+
+    started = time.monotonic()
+    with accounts.locked(alice, hold_seconds=1):
+        alice_waited = time.monotonic() - started
+    released_at = time.time()
+    bob_released.set()
+    holder.join()
+    scenario.join()
+
+    assert alice_waited < 2 * accounts.LOCK_RETRY_SECONDS
+    assert deadlines["alice"] >= released_at + 5
+    assert deadlines["bob"] >= released_at + 5
+    assert alice.lock_file.read_text() == bob.lock_file.read_text() == ""
