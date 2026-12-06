@@ -107,8 +107,9 @@ def test_query_pages_over_the_matching_names_and_usernames():
     assert [entry["id"] for entry in by_username[0]["chats"]] == [5]
 
 
-def test_a_malformed_cursor_is_a_usage_error():
-    result = CliRunner().invoke(cli, ["chats", "--after", "page-2"])
+@pytest.mark.parametrize("cursor", ["page-2", "2147483648.5.7.0", "1700000000.2147483648.7.0"])
+def test_a_malformed_cursor_is_a_usage_error(cursor):
+    result = CliRunner().invoke(cli, ["chats", "--after", cursor])
 
     assert result.exit_code == 2
     assert "is not a cursor" in result.stderr

@@ -6,6 +6,7 @@ from telethon import TelegramClient
 from agentg import accounts, content, messages, scenario, scenario_format
 from agentg.buttons import ButtonSelector
 from agentg.cli.options import (
+    MESSAGE_ID,
     NO_WAIT_ALONE,
     PeerCommand,
     ReactionFlags,
@@ -16,6 +17,7 @@ from agentg.cli.options import (
 )
 from agentg.cli.running import checked, respond, run_with_client, with_clients
 from agentg.clicks import RequestedData, press_button
+from agentg.content import TELEGRAM_INT_MAX
 from agentg.downloads import DOWNLOAD_TIMEOUT
 from agentg.errors import STATUS_EXIT_CODES, OutcomeFailed
 from agentg.inline import inline_results, send_inline_result
@@ -179,10 +181,10 @@ def message_content(
 @click.option("--poll", help="Send a poll with this question.")
 @click.option("--option", "options", multiple=True, help="Poll option. Repeat for each.")
 @click.option("--quiz", type=int, help="Make the poll a quiz whose correct option has this zero-based index.")
-@click.option("--reply-to", type=int, help="Message id to reply to.")
+@click.option("--reply-to", type=MESSAGE_ID, help="Message id to reply to.")
 @click.option(
     "--topic",
-    type=click.IntRange(min=2),
+    type=click.IntRange(2, TELEGRAM_INT_MAX),
     help="Send into this topic of a group with topics, by its id. Does not go with --reply-to.",
 )
 @click.option("--no-wait", is_flag=True, help="Return right after sending." + NO_WAIT_ALONE)
@@ -282,7 +284,7 @@ def inline(
     cls=PeerCommand,
 )
 @click.argument("peer")
-@click.argument("message_id", type=int, required=False)
+@click.argument("message_id", type=MESSAGE_ID, required=False)
 @click.option(
     "--option", "options", multiple=True, type=click.IntRange(min=0), help="Zero-based index of an option."
 )
@@ -318,7 +320,7 @@ def vote(
     cls=PeerCommand,
 )
 @click.argument("peer")
-@click.argument("message_id", type=int, required=False)
+@click.argument("message_id", type=MESSAGE_ID, required=False)
 @click.option("--emoji", help="The reaction, e.g. 👍.")
 @click.option("--remove", is_flag=True, help="Take the account's reaction off.")
 @click.option("--no-wait", is_flag=True, help="Return right after reacting." + NO_WAIT_ALONE)
@@ -352,7 +354,7 @@ def react(
     cls=PeerCommand,
 )
 @click.argument("peer")
-@click.argument("message_id", type=int)
+@click.argument("message_id", type=MESSAGE_ID)
 @click.argument("text")
 @click.option("--no-wait", is_flag=True, help="Return right after editing." + NO_WAIT_ALONE)
 @reaction_options
@@ -386,7 +388,7 @@ def edit(
 )
 @click.argument("peer")
 @click.argument("source", metavar="FROM")
-@click.argument("message_ids", metavar="MESSAGE_ID...", type=int, nargs=-1, required=True)
+@click.argument("message_ids", metavar="MESSAGE_ID...", type=MESSAGE_ID, nargs=-1, required=True)
 @click.option("--no-wait", is_flag=True, help="Return right after forwarding." + NO_WAIT_ALONE)
 @reaction_options
 @account_option
@@ -419,7 +421,7 @@ def forward(
     cls=PeerCommand,
 )
 @click.argument("peer")
-@click.argument("message_ids", metavar="MESSAGE_ID...", type=int, nargs=-1, required=True)
+@click.argument("message_ids", metavar="MESSAGE_ID...", type=MESSAGE_ID, nargs=-1, required=True)
 @account_option
 def delete(peer: str, message_ids: tuple[int, ...], account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
@@ -440,7 +442,12 @@ def delete(peer: str, message_ids: tuple[int, ...], account_name: str | None) ->
     cls=PeerCommand,
 )
 @click.argument("peer")
-@click.option("--after", type=int, required=True, help="Collect messages with a greater id.")
+@click.option(
+    "--after",
+    type=click.IntRange(0, TELEGRAM_INT_MAX - 1),
+    required=True,
+    help="Collect messages with a greater id.",
+)
 @wait_options
 @account_option
 def wait(
@@ -473,7 +480,7 @@ def wait(
     "one type of button and fail with option_not_for_button on another.",
 )
 @click.argument("peer")
-@click.argument("message_id", type=int, required=False)
+@click.argument("message_id", type=MESSAGE_ID, required=False)
 @click.option("--text", help="Exact button text.")
 @click.option("--pos", type=(int, int), help="Zero-based row and column, e.g. --pos 0 1.")
 @click.option("--data", help="Callback data of an inline button.")

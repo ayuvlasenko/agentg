@@ -5,7 +5,7 @@ from pathlib import Path
 
 from agentg import content, members, membership
 from agentg.config import LOCAL_NAME
-from agentg.content import is_count, is_text
+from agentg.content import TELEGRAM_INT_MAX, is_count, is_text
 from agentg.downloads import DOWNLOAD_TIMEOUT
 from agentg.errors import AgentgError
 from agentg.reaction import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
@@ -168,8 +168,8 @@ def _check_step_keys(where: str, step: dict, senders: set[int]) -> None:
 
     if "reply_to" in step and not _is_message(step["reply_to"], senders):
         _invalid(f'{where}: "reply_to" must be {A_MESSAGE}')
-    if "topic" in step and not (is_count(step["topic"]) and step["topic"] >= FIRST_TOPIC):
-        _invalid(f'{where}: "topic" must be the id of a topic, {FIRST_TOPIC} or greater')
+    if "topic" in step and not (is_count(step["topic"]) and FIRST_TOPIC <= step["topic"] <= TELEGRAM_INT_MAX):
+        _invalid(f'{where}: "topic" must be the id of a topic, from {FIRST_TOPIC} to {TELEGRAM_INT_MAX}')
     if "topic" in step and "reply_to" in step:
         _invalid(f'{where}: "topic" does not go with "reply_to": a reply lands where its message is')
     if "expect_status" in step and step["expect_status"] not in members.MEMBER_STATUSES:
@@ -349,7 +349,7 @@ def _is_peer(value: object) -> bool:
 def _is_message(value: object, senders: set[int]) -> bool:
     if isinstance(value, dict):
         return set(value) == {"step"} and is_count(value["step"]) and value["step"] in senders
-    return is_count(value) and value > 0
+    return is_count(value) and 0 < value <= TELEGRAM_INT_MAX
 
 
 def _are_messages(value: object, senders: set[int]) -> bool:

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from telethon import TelegramClient
 from telethon.tl.custom import Dialog
 
+from agentg.content import TELEGRAM_INT_MAX
 from agentg.peers import name_matches, resolve_peer
 from agentg.serialize import serialize_dialog
 
@@ -37,9 +38,10 @@ class Position:
 
 def parse_cursor(value: str) -> Position:
     match = CURSOR.fullmatch(value)
-    if match is None:
+    fields = None if match is None else [int(field) for field in match.groups()]
+    if fields is None or max(fields[0], fields[1]) > TELEGRAM_INT_MAX:
         raise ValueError(f"{value!r} is not a cursor from the next field of agentg chats")
-    date, message_id, peer_id, skip = map(int, match.groups())
+    date, message_id, peer_id, skip = fields
     return Position(Anchor(date, message_id, peer_id) if date else None, skip)
 
 

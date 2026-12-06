@@ -4,8 +4,9 @@ import click
 from telethon import TelegramClient
 
 from agentg import bots, members, messages, miniapps
-from agentg.cli.options import PeerCommand, account_option, positive_seconds
+from agentg.cli.options import MESSAGE_ID, PeerCommand, account_option, positive_seconds
 from agentg.cli.running import run_with_client
+from agentg.content import TELEGRAM_INT_MAX
 from agentg.dialogs import Position, dialog_page, parse_cursor
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file
 from agentg.peers import resolve_if_given, resolve_peer, resolve_user
@@ -76,7 +77,12 @@ def chats(limit: int, after: Position | None, query: str | None, account_name: s
     show_default=True,
     help="Members per page.",
 )
-@click.option("--after", type=click.IntRange(min=0), default=0, help="The next value of the previous page.")
+@click.option(
+    "--after",
+    type=click.IntRange(0, TELEGRAM_INT_MAX),
+    default=0,
+    help="The next value of the previous page.",
+)
 @account_option
 def chat_members(
     chat: str,
@@ -110,8 +116,10 @@ def chat_members(
 )
 @click.argument("peer")
 @click.option("--limit", type=click.IntRange(min=1), default=20, show_default=True, help="Messages per page.")
-@click.option("--after", type=click.IntRange(min=0), help="Start right after this message id.")
-@click.option("--before", type=click.IntRange(min=1), help="End right before this message id.")
+@click.option(
+    "--after", type=click.IntRange(0, TELEGRAM_INT_MAX - 1), help="Start right after this message id."
+)
+@click.option("--before", type=MESSAGE_ID, help="End right before this message id.")
 @click.option("--query", help="Keep the messages whose text contains this, as Telegram's search matches it.")
 @click.option("--from", "sender", help="Keep the messages from this bot or user.")
 @account_option
@@ -141,7 +149,7 @@ def history(
     cls=PeerCommand,
 )
 @click.argument("peer")
-@click.argument("message_id", type=int, required=False)
+@click.argument("message_id", type=MESSAGE_ID, required=False)
 @click.option("--out", type=click.Path(path_type=Path), help="An existing directory, or a file path.")
 @click.option(
     "--timeout",

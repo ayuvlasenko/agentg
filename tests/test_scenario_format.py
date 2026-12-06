@@ -220,3 +220,26 @@ def test_message_steps_that_cannot_run_as_written_are_rejected(tmp_path, steps):
         load_scenario(write_scenario(tmp_path, {"peer": "@my_bot", "steps": steps}))
 
     assert error.value.code == "invalid_scenario"
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"send": "hi", "reply_to": 2**31},
+        {"send": "hi", "topic": 2**31},
+        {"delete": [5, 2**31]},
+        {"download": 2**31},
+    ],
+)
+def test_an_id_past_what_telegram_takes_is_rejected_before_connecting(tmp_path, step):
+    with pytest.raises(AgentgError) as error:
+        load_scenario(write_scenario(tmp_path, {"peer": "@bot", "steps": [step]}))
+
+    assert error.value.code == "invalid_scenario"
+
+
+def test_a_topic_past_what_telegram_takes_is_refused_with_the_range_it_must_be_in(tmp_path):
+    scenario = {"peer": "@bot", "steps": [{"send": "hi", "topic": 2**31}]}
+
+    with pytest.raises(AgentgError, match="from 2 to 2147483647"):
+        load_scenario(write_scenario(tmp_path, scenario))

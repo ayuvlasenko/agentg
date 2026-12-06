@@ -21,6 +21,7 @@ KIND_OPTIONS = {
 }
 POLL_KEYS = {"question", "options", "quiz"}
 ALBUM_SIZE = (2, 10)
+TELEGRAM_INT_MAX = 2**31 - 1
 
 
 def problem(content: dict) -> str | None:

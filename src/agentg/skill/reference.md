@@ -556,8 +556,8 @@ Usage: agentg history [OPTIONS] PEER
 
 Options:
   --limit INTEGER RANGE   Messages per page.  [default: 20; x>=1]
-  --after INTEGER RANGE   Start right after this message id.  [x>=0]
-  --before INTEGER RANGE  End right before this message id.  [x>=1]
+  --after INTEGER RANGE   Start right after this message id.  [0<=x<=2147483646]
+  --before INTEGER RANGE  End right before this message id.  [1<=x<=2147483647]
   --query TEXT            Keep the messages whose text contains this, as Telegram's search matches
                           it.
   --from TEXT             Keep the messages from this bot or user.
@@ -702,7 +702,7 @@ Options:
                                   Which members to list.  [default: all]
   --query TEXT                    Keep the members whose name or username matches this text.
   --limit INTEGER RANGE           Members per page.  [default: 30; 1<=x<=200]
-  --after INTEGER RANGE           The next value of the previous page.  [x>=0]
+  --after INTEGER RANGE           The next value of the previous page.  [0<=x<=2147483647]
   -a, --account TEXT              Account name. Defaults to $AGENTG_ACCOUNT, then to the default
                                   account.
   --help                          Show this message and exit.
@@ -950,9 +950,9 @@ Options:
   --option TEXT                   Poll option. Repeat for each.
   --quiz INTEGER                  Make the poll a quiz whose correct option has this zero-based
                                   index.
-  --reply-to INTEGER              Message id to reply to.
+  --reply-to INTEGER RANGE        Message id to reply to.  [1<=x<=2147483647]
   --topic INTEGER RANGE           Send into this topic of a group with topics, by its id. Does not
-                                  go with --reply-to.  [x>=2]
+                                  go with --reply-to.  [2<=x<=2147483647]
   --no-wait                       Return right after sending. Does not go with --watch or an
                                   expectation.
   --watch TEXT                    Collect the reaction in this chat instead of the one acted in,
@@ -1145,22 +1145,23 @@ Usage: agentg wait [OPTIONS] PEER
   --after.
 
 Options:
-  --after INTEGER       Collect messages with a greater id.  [required]
-  --timeout FLOAT       Maximum seconds to wait. A last read of the chat follows it and takes up to
-                        5 more when Telegram is slow.  [default: 15.0]
-  --settle FLOAT        Seconds of silence, with the bot not typing, that end the wait.  [default:
-                        1.0]
-  --expect TEXT         Return as soon as a new or edited message contains this non-empty text, in
-                        its text or in what its media says, such as a poll question or a file name,
-                        or the toast of a pressed button or the emoji of a reaction put while it
-                        waits does; fail otherwise.
-  --expect-button TEXT  Return as soon as a new or edited message has a button whose label contains
-                        this non-empty text; fail otherwise.
-  --expect-silence      Succeed only if nothing happens within --timeout: no message, edit,
-                        deletion, reaction or toast. Fails with history_not_read when the chat could
-                        not be read to check it. Does not go with --expect or --expect-button.
-  -a, --account TEXT    Account name. Defaults to $AGENTG_ACCOUNT, then to the default account.
-  --help                Show this message and exit.
+  --after INTEGER RANGE  Collect messages with a greater id.  [0<=x<=2147483646; required]
+  --timeout FLOAT        Maximum seconds to wait. A last read of the chat follows it and takes up to
+                         5 more when Telegram is slow.  [default: 15.0]
+  --settle FLOAT         Seconds of silence, with the bot not typing, that end the wait.  [default:
+                         1.0]
+  --expect TEXT          Return as soon as a new or edited message contains this non-empty text, in
+                         its text or in what its media says, such as a poll question or a file name,
+                         or the toast of a pressed button or the emoji of a reaction put while it
+                         waits does; fail otherwise.
+  --expect-button TEXT   Return as soon as a new or edited message has a button whose label contains
+                         this non-empty text; fail otherwise.
+  --expect-silence       Succeed only if nothing happens within --timeout: no message, edit,
+                         deletion, reaction or toast. Fails with history_not_read when the chat
+                         could not be read to check it. Does not go with --expect or --expect-
+                         button.
+  -a, --account TEXT     Account name. Defaults to $AGENTG_ACCOUNT, then to the default account.
+  --help                 Show this message and exit.
 ```
 
 ## agentg whoami

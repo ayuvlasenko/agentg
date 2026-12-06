@@ -7,11 +7,13 @@ from dataclasses import dataclass
 import click
 
 from agentg import content, membership
+from agentg.content import TELEGRAM_INT_MAX
 from agentg.reaction import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
 from agentg.watch import CLOSING_LOOK_SECONDS
 
 NEGATIVE_NUMBER = re.compile(r"-\d+(\.\d+)?")
-API_ID = click.IntRange(1, 2**31 - 1)
+API_ID = click.IntRange(1, TELEGRAM_INT_MAX)
+MESSAGE_ID = click.IntRange(1, TELEGRAM_INT_MAX)
 
 
 class PeerCommand(click.Command):

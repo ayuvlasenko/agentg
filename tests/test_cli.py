@@ -222,6 +222,33 @@ def test_click_refuses_a_location_that_send_refuses_too(coordinates):
     assert "--location" in clicked[2]
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["send", "@bot", "hi", "--reply-to", "0"],
+        ["vote", "@bot", "0", "--option", "1"],
+        ["react", "@bot", "-5", "--emoji", "👍"],
+        ["edit", "@bot", "0", "new text"],
+        ["forward", "@bot", "@channel", "55", "0"],
+        ["delete", "@bot", "0"],
+        ["click", "@bot", "0", "--text", "Yes"],
+        ["download", "@bot", "0"],
+        ["wait", "@bot", "--after", "-1"],
+        ["wait", "@bot", "--after", "2147483647"],
+        ["delete", "@bot", "2147483648"],
+        ["send", "@bot", "hi", "--topic", "2147483648"],
+        ["history", "@bot", "--before", "2147483648"],
+        ["history", "@bot", "--after", "2147483647"],
+        ["members", "@group", "--after", "2147483648"],
+    ],
+)
+def test_a_message_id_that_names_no_message_is_a_usage_error(args):
+    exit_code, _, stderr = invoke(*args)
+
+    assert exit_code == 2
+    assert "Invalid value" in stderr
+
+
 def test_chats_refuses_a_limit_below_one():
     exit_code, _, stderr = invoke("chats", "--limit", "0")
 
