@@ -11,7 +11,6 @@ from pathlib import Path
 
 import click
 from telethon import TelegramClient
-from telethon.tl import types
 
 from agentg import (
     accounts,
@@ -39,10 +38,11 @@ from agentg.actions import (
     send_message,
     wait_for,
 )
-from agentg.dialogs import Position, dialog_page, parse_cursor, resolve_peer
+from agentg.dialogs import Position, dialog_page, parse_cursor
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file
 from agentg.errors import AgentgError, OutcomeFailed, describe_error
 from agentg.login import log_in
+from agentg.peers import resolve_if_given, resolve_peer, resolve_user
 from agentg.serialize import (
     json_default,
     serialize_entity,
@@ -363,17 +363,6 @@ def run_waiting(
     run(account_name, work, hold_seconds=hold_seconds, receive_updates=waiting is not None)
 
 
-async def resolve(client: TelegramClient, peer: str | None):
-    return None if peer is None else await resolve_peer(client, peer)
-
-
-async def resolve_user(client: TelegramClient, peer: str):
-    entity = await resolve_peer(client, peer)
-    if not isinstance(entity, types.InputPeerUser):
-        raise AgentgError("not_a_user", f"{peer} is a group or a channel, not a bot")
-    return entity
-
-
 def message_content(
     text: str | None,
     file_paths: tuple[str, ...],
@@ -647,7 +636,7 @@ def send(
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve(client, watch)
+        watched = await resolve_if_given(client, watch)
         payload = await send_message(
             client, entity, message, waiting, reply_to=reply_to or topic, watch=watched
         )
@@ -703,7 +692,14 @@ def inline(
         if pick is None:
             return await inline_results(client, chat, inline_bot, query, after)
         payload = await send_inline_result(
-            client, chat, inline_bot, query, pick, waiting, offset=after, watch=await resolve(client, watch)
+            client,
+            chat,
+            inline_bot,
+            query,
+            pick,
+            waiting,
+            offset=after,
+            watch=await resolve_if_given(client, watch),
         )
         return checked(payload)
 
@@ -747,7 +743,7 @@ def vote(
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve(client, watch)
+        watched = await resolve_if_given(client, watch)
         return checked(await messages.vote(client, entity, message_id, options, waiting, watched))
 
     run_waiting(account_name, work, waiting)
@@ -786,7 +782,7 @@ def react(
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve(client, watch)
+        watched = await resolve_if_given(client, watch)
         return checked(await messages.react(client, entity, message_id, emoji, waiting, watched))
 
     run_waiting(account_name, work, waiting)
@@ -823,7 +819,7 @@ def edit(
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        watched = await resolve(client, watch)
+        watched = await resolve_if_given(client, watch)
         return checked(await messages.edit_message(client, entity, message_id, text, waiting, watched))
 
     run_waiting(account_name, work, waiting)
@@ -859,7 +855,7 @@ def forward(
 
     async def work(client: TelegramClient) -> dict:
         entity, origin = await resolve_peer(client, peer), await resolve_peer(client, source)
-        watched = await resolve(client, watch)
+        watched = await resolve_if_given(client, watch)
         return checked(await messages.forward(client, entity, origin, message_ids, waiting, watched))
 
     run_waiting(account_name, work, waiting)
@@ -989,7 +985,7 @@ def click_button(
             text=text,
             position=pos,
             data=data,
-            watch=await resolve(client, watch),
+            watch=await resolve_if_given(client, watch),
             share_phone=share_phone,
             location=location,
             chosen=tuple([await resolve_peer(client, choice) for choice in choices]),
@@ -1023,7 +1019,9 @@ def join(
     waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
 
     async def work(client: TelegramClient) -> dict:
-        return checked(await membership.join_chat(client, chat, waiting, await resolve(client, watch)))
+        return checked(
+            await membership.join_chat(client, chat, waiting, await resolve_if_given(client, watch))
+        )
 
     run_waiting(account_name, work, waiting)
 
@@ -1052,7 +1050,9 @@ def leave(
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, chat)
-        return checked(await membership.leave_chat(client, entity, waiting, await resolve(client, watch)))
+        return checked(
+            await membership.leave_chat(client, entity, waiting, await resolve_if_given(client, watch))
+        )
 
     run_waiting(account_name, work, waiting)
 
@@ -1096,7 +1096,9 @@ def unblock_peer(
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        return checked(await membership.unblock(client, entity, waiting, await resolve(client, watch)))
+        return checked(
+            await membership.unblock(client, entity, waiting, await resolve_if_given(client, watch))
+        )
 
     run_waiting(account_name, work, waiting)
 
@@ -1134,9 +1136,9 @@ def add_member(
     waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
 
     async def work(client: TelegramClient) -> dict:
-        group, member = await resolve(client, chat), await resolve(client, user)
+        group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         payload = await membership.add_member(
-            client, group, member, waiting, await resolve(client, watch), start=start
+            client, group, member, waiting, await resolve_if_given(client, watch), start=start
         )
         return checked(payload)
 
@@ -1167,9 +1169,11 @@ def remove_member(
     waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
 
     async def work(client: TelegramClient) -> dict:
-        group, member = await resolve(client, chat), await resolve(client, user)
+        group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         return checked(
-            await membership.remove_member(client, group, member, waiting, await resolve(client, watch))
+            await membership.remove_member(
+                client, group, member, waiting, await resolve_if_given(client, watch)
+            )
         )
 
     run_waiting(account_name, work, waiting)
@@ -1200,8 +1204,10 @@ def ban(
     waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
 
     async def work(client: TelegramClient) -> dict:
-        group, member = await resolve(client, chat), await resolve(client, user)
-        return checked(await membership.ban(client, group, member, waiting, await resolve(client, watch)))
+        group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
+        return checked(
+            await membership.ban(client, group, member, waiting, await resolve_if_given(client, watch))
+        )
 
     run_waiting(account_name, work, waiting)
 
@@ -1231,8 +1237,10 @@ def unban(
     waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
 
     async def work(client: TelegramClient) -> dict:
-        group, member = await resolve(client, chat), await resolve(client, user)
-        return checked(await membership.unban(client, group, member, waiting, await resolve(client, watch)))
+        group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
+        return checked(
+            await membership.unban(client, group, member, waiting, await resolve_if_given(client, watch))
+        )
 
     run_waiting(account_name, work, waiting)
 
@@ -1273,9 +1281,15 @@ def promote(
     waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
 
     async def work(client: TelegramClient) -> dict:
-        group, member = await resolve(client, chat), await resolve(client, user)
+        group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
         payload = await membership.promote(
-            client, group, member, waiting, await resolve(client, watch), rights=list(rights), rank=rank
+            client,
+            group,
+            member,
+            waiting,
+            await resolve_if_given(client, watch),
+            rights=list(rights),
+            rank=rank,
         )
         return checked(payload)
 
@@ -1305,8 +1319,10 @@ def demote(
     waiting = waiting_on_request(watch, timeout, settle, expect, expect_button, expect_silence)
 
     async def work(client: TelegramClient) -> dict:
-        group, member = await resolve(client, chat), await resolve(client, user)
-        return checked(await membership.demote(client, group, member, waiting, await resolve(client, watch)))
+        group, member = await resolve_peer(client, chat), await resolve_peer(client, user)
+        return checked(
+            await membership.demote(client, group, member, waiting, await resolve_if_given(client, watch))
+        )
 
     run_waiting(account_name, work, waiting)
 
@@ -1445,7 +1461,7 @@ def history(
     account_name: str | None,
 ) -> None:
     async def work(client: TelegramClient) -> dict:
-        entity, author = await resolve_peer(client, peer), await resolve(client, sender)
+        entity, author = await resolve_peer(client, peer), await resolve_if_given(client, sender)
         return await messages.history_page(client, entity, limit, after, before, query, author)
 
     run(account_name, work)
@@ -1550,7 +1566,7 @@ def chat_create(
     title: str, kind: str, members: tuple[str, ...], forum: bool, account_name: str | None
 ) -> None:
     async def work(client: TelegramClient) -> dict:
-        users = [await resolve(client, member) for member in members]
+        users = [await resolve_peer(client, member) for member in members]
         return await sandbox.create_chat(client, title, kind, users, forum)
 
     run(account_name, work)
@@ -1582,7 +1598,7 @@ def chat_delete(chat_peer: str, account_name: str | None) -> None:
 @account_option
 def chat_invite(chat_peer: str, request: bool, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
-        return await sandbox.invite_link(client, await resolve(client, chat_peer), request)
+        return await sandbox.invite_link(client, await resolve_peer(client, chat_peer), request)
 
     run(account_name, work)
 

@@ -12,9 +12,9 @@ from agentg import actions, content, log, membership, messages
 from agentg.actions import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
 from agentg.config import LOCAL_NAME
 from agentg.content import is_count, is_text
-from agentg.dialogs import resolve_peer
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file
 from agentg.errors import EXIT_FLOOD_WAIT, AgentgError, describe_error
+from agentg.peers import resolve_peer
 from agentg.serialize import serialize_media
 
 READING = {"member", "download"}
