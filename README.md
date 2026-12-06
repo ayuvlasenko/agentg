@@ -31,7 +31,7 @@ agentg runs on Linux and macOS. It installs with [uv](https://docs.astral.sh/uv/
 1. Install agentg and its agent skill:
 
    ```bash
-   uv tool install git+https://github.com/ayuvlasenko/agentg@v0.1.0
+   uv tool install git+https://github.com/ayuvlasenko/agentg@v0.2.0
    agentg skill install
    ```
 
