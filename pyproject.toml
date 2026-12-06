@@ -1,6 +1,6 @@
 [project]
 name = "agentg"
-version = "0.2.1"
+version = "0.2.2"
 description = "Telegram user client for AI agents that test Telegram bots"
 readme = "README.md"
 license = "MIT"

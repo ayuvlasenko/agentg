@@ -45,7 +45,7 @@ agentg runs on Linux and macOS. It installs with [Homebrew](https://brew.sh), [m
    or with uv:
 
    ```bash
-   uv tool install git+https://github.com/ayuvlasenko/agentg@v0.2.1
+   uv tool install git+https://github.com/ayuvlasenko/agentg@v0.2.2
    agentg skill install
    ```
 
