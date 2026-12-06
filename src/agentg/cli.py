@@ -25,6 +25,7 @@ from agentg import (
     miniapps,
     sandbox,
     scenario,
+    scenario_format,
     skills,
 )
 from agentg.accounts import Account
@@ -1325,18 +1326,18 @@ def demote(
 @account_option
 def run_scenario(source: str, account_name: str | None) -> None:
     def action() -> dict:
-        loaded = scenario.load_scenario(source)
+        loaded = scenario_format.load_scenario(source)
         default = None
-        if None in scenario.account_names(loaded, None):
+        if None in scenario_format.account_names(loaded, None):
             default = accounts.resolve_account(account_name).name
         involved = [
-            accounts.resolve_account(name) for name in sorted(scenario.account_names(loaded, default))
+            accounts.resolve_account(name) for name in sorted(scenario_format.account_names(loaded, default))
         ]
         payload = asyncio.run(
             with_clients(
                 involved,
                 lambda clients: scenario.run_scenario(clients, loaded, default),
-                hold_seconds=scenario.hold_seconds(loaded),
+                hold_seconds=scenario_format.hold_seconds(loaded),
                 receive_updates=True,
             )
         )
