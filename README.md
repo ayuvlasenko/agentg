@@ -26,12 +26,19 @@ The agent reads what the bot did under `changes` and goes on, for example with `
 
 ## Quick start
 
-agentg runs on Linux and macOS. It installs with [Homebrew](https://brew.sh) or with [uv](https://docs.astral.sh/uv/); either brings the Python it needs.
+agentg runs on Linux and macOS. It installs with [Homebrew](https://brew.sh), [mise](https://mise.jdx.dev) or [uv](https://docs.astral.sh/uv/); each brings the Python it needs.
 
 1. Install agentg and its agent skill, with Homebrew:
 
    ```bash
    brew install ayuvlasenko/tap/agentg
+   agentg skill install
+   ```
+
+   or with mise, which updates the skill along with agentg (see [Updating the skill](#updating-the-skill)):
+
+   ```bash
+   mise use -g 'pypi:ayuvlasenko/agentg[postinstall=agentg skill update]'
    agentg skill install
    ```
 
@@ -77,16 +84,29 @@ The skill also covers what working with a real account takes: when a form needs 
 
 For another agent that reads [Agent Skills](https://agentskills.io), install the skill into its skills folder with `agentg skill install --skills-dir <folder>`. An agent without skills can be pointed at [`src/agentg/skill/SKILL.md`](src/agentg/skill/SKILL.md) and the [`reference.md`](src/agentg/skill/reference.md) beside it, which holds the `--help` of every command.
 
-The skill belongs to the installed version of agentg. Under Homebrew, `agentg skill install` makes `~/.claude/skills/agentg` a link to the skill of the installed formula, so `brew upgrade agentg` brings the new skill along. Homebrew installs the latest release only.
+`agentg skill remove` takes the skill out of a folder that `skill install` put it into. Under Homebrew, run it before `brew uninstall agentg`, which would leave the link pointing nowhere.
 
-Under uv, the skill is a copy, and `agentg account list` names a copy that fell behind under `skill_outdated`. Each release is a git tag, listed under [tags](https://github.com/ayuvlasenko/agentg/tags); to move to another one, install its tag and then the skill again:
+### Updating the skill
+
+The skill belongs to the installed version of agentg and has to change along with it. `agentg account list` names a copy that fell behind under `skill_outdated`.
+
+Under Homebrew, `agentg skill install` makes `~/.claude/skills/agentg` a link to the skill of the installed formula, so `brew upgrade agentg` brings the new skill along. Homebrew installs the latest release only.
+
+Under mise and uv, the skill is a copy. `agentg skill update` installs it again into every folder that `agentg skill install` put it into, and installs nothing anywhere else.
+
+mise runs it for you through the `postinstall` from the quick start, each time it installs a new version of agentg, so `mise up` brings the new skill along. mise installs the latest [release](https://github.com/ayuvlasenko/agentg/releases). If agentg is already in your mise config without it, set it on the agentg entry in `~/.config/mise/config.toml`:
+
+```toml
+[tools]
+"pypi:ayuvlasenko/agentg" = { version = "latest", postinstall = "agentg skill update" }
+```
+
+uv has no such hook. Each release is a git tag, listed under [tags](https://github.com/ayuvlasenko/agentg/tags); to move to another one, install its tag and then update the skill:
 
 ```bash
 uv tool install --reinstall git+https://github.com/ayuvlasenko/agentg@<tag>
-agentg skill install
+agentg skill update
 ```
-
-`agentg skill remove` takes the skill out of a folder that `skill install` put it into. Under Homebrew, run it before `brew uninstall agentg`, which would leave the link pointing nowhere.
 
 ## On your own
 

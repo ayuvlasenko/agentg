@@ -987,6 +987,7 @@ Options:
 Commands:
   install  Put the skill bundled with this agentg version into <skills-dir>/agentg.
   remove   Remove the skill that skill install put into <skills-dir>/agentg, the copy or the...
+  update   Install the skill again, as skill install does, into every folder skill install put...
 ```
 
 ## agentg skill install
@@ -997,7 +998,7 @@ Usage: agentg skill install [OPTIONS]
   Put the skill bundled with this agentg version into <skills-dir>/agentg. An agentg installed with
   Homebrew makes it a link to the skill of the installed formula, so brew upgrade updates the skill
   too, and the output names the link target under linked_to. Any other agentg copies the skill: run
-  it again after updating agentg, account list names a copy that fell behind.
+  skill update after updating agentg, account list names a copy that fell behind.
 
 Options:
   --skills-dir DIRECTORY  [default: (~/.claude/skills)]
@@ -1016,6 +1017,20 @@ Usage: agentg skill remove [OPTIONS]
 Options:
   --skills-dir DIRECTORY  [default: (~/.claude/skills)]
   --help                  Show this message and exit.
+```
+
+## agentg skill update
+
+```
+Usage: agentg skill update [OPTIONS]
+
+  Install the skill again, as skill install does, into every folder skill install put it into, and
+  list those folders under updated. It installs nothing when skill install was never run, and skips
+  a folder whose skill was deleted by hand. Run it after updating agentg, for example as the
+  postinstall of agentg in mise.
+
+Options:
+  --help  Show this message and exit.
 ```
 
 ## agentg unban

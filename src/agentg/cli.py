@@ -1667,20 +1667,34 @@ def skill() -> None:
     help="Put the skill bundled with this agentg version into <skills-dir>/agentg. "
     "An agentg installed with Homebrew makes it a link to the skill of the installed formula, "
     "so brew upgrade updates the skill too, and the output names the link target under linked_to. "
-    "Any other agentg copies the skill: run it again after updating agentg, "
+    "Any other agentg copies the skill: run skill update after updating agentg, "
     "account list names a copy that fell behind.",
 )
 @skills_dir_option
 def skill_install(skills_dir: Path) -> None:
     def action() -> dict:
-        target = skills_dir.resolve() / "agentg"
-        formula_skill = homebrew_skill()
-        if formula_skill:
-            link_skill(target, formula_skill)
-        else:
-            target = copy_skill(target)
+        target, formula_skill = install_skill(skills_dir.resolve() / "agentg")
         accounts.record_skill_folder(target)
         return {"installed": str(target)} | ({"linked_to": str(formula_skill)} if formula_skill else {})
+
+    handle(action)
+
+
+@skill.command(
+    name="update",
+    help="Install the skill again, as skill install does, into every folder skill install put it into, "
+    "and list those folders under updated. It installs nothing when skill install was never run, "
+    "and skips a folder whose skill was deleted by hand. "
+    "Run it after updating agentg, for example as the postinstall of agentg in mise.",
+)
+def skill_update() -> None:
+    def action() -> dict:
+        present = [
+            folder
+            for folder in accounts.skill_folders()
+            if folder.is_symlink() or (folder / "SKILL.md").is_file()
+        ]
+        return {"updated": [str(install_skill(folder)[0]) for folder in present]}
 
     handle(action)
 
@@ -1711,6 +1725,14 @@ def homebrew_skill() -> Path | None:
         return None
     formula_skill = keg.parents[2] / "opt" / "agentg" / HOMEBREW_SKILL
     return formula_skill if formula_skill.resolve() == (keg / HOMEBREW_SKILL).resolve() else None
+
+
+def install_skill(target: Path) -> tuple[Path, Path | None]:
+    formula_skill = homebrew_skill()
+    if formula_skill:
+        link_skill(target, formula_skill)
+        return target, formula_skill
+    return copy_skill(target), None
 
 
 def link_skill(target: Path, formula_skill: Path) -> None:
