@@ -10,6 +10,7 @@ from agentg.cli.options import (
     PeerCommand,
     ReactionFlags,
     account_option,
+    location_parameter,
     reaction_options,
     wait_options,
 )
@@ -479,7 +480,12 @@ def wait(
 @click.option(
     "--share-phone", is_flag=True, help="Allow a button that sends the account's phone number to the bot."
 )
-@click.option("--location", type=(float, float), help="Latitude and longitude for a location button.")
+@click.option(
+    "--location",
+    type=(float, float),
+    callback=location_parameter,
+    help="Latitude and longitude for a location button.",
+)
 @click.option(
     "--choose",
     "choices",

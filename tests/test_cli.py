@@ -213,6 +213,15 @@ def test_click_needs_exactly_one_button_selector():
     assert "exactly one" in stderr
 
 
+@pytest.mark.parametrize("coordinates", [["91", "0"], ["0", "181"], ["nan", "0"]])
+def test_click_refuses_a_location_that_send_refuses_too(coordinates):
+    clicked = invoke("click", "@bot", "--text", "Send location", "--location", *coordinates)
+    sent = invoke("send", "@bot", "--location", *coordinates)
+
+    assert clicked[0] == sent[0] == 2
+    assert "--location" in clicked[2]
+
+
 def test_chats_refuses_a_limit_below_one():
     exit_code, _, stderr = invoke("chats", "--limit", "0")
 

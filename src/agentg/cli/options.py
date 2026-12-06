@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import click
 
-from agentg import membership
+from agentg import content, membership
 from agentg.reaction import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
 from agentg.watch import CLOSING_LOOK_SECONDS
 
@@ -51,6 +51,14 @@ account_option = click.option(
 def positive_seconds(context: click.Context, parameter: click.Parameter, value: float) -> float:
     if not (math.isfinite(value) and value > 0):
         raise click.BadParameter("must be a positive number of seconds.")
+    return value
+
+
+def location_parameter(
+    context: click.Context, parameter: click.Parameter, value: tuple[float, float] | None
+) -> tuple[float, float] | None:
+    if value is not None and not content.is_location(value):
+        raise click.BadParameter("must be a latitude from -90 to 90 and a longitude from -180 to 180.")
     return value
 
 

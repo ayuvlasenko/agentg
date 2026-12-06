@@ -49,7 +49,7 @@ def _media_problem(content: dict, media: str) -> str | None:
     value = content[media]
     if media == "file":
         return _files_problem(value, content.get("kind"))
-    if media == "location" and not _is_location(value):
+    if media == "location" and not is_location(value):
         return "the location must be [latitude, longitude] in degrees"
     if media == "contact" and value is not True:
         return "contact must be true: it shares the account's own contact"
@@ -93,7 +93,7 @@ def is_count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _is_location(value: object) -> bool:
+def is_location(value: object) -> bool:
     if not (isinstance(value, list | tuple) and len(value) == 2):
         return False
     if not all(isinstance(part, int | float) and not isinstance(part, bool) for part in value):
