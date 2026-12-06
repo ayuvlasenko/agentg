@@ -892,6 +892,10 @@ Usage: agentg run [OPTIONS] SOURCE
                    chat, or a message; takes "out" (a directory or a
                    file path, relative to the scenario file) and "timeout"
                    (300 by default)
+    pause          the seconds to wait before the next step; it acts as no
+                   account and collects nothing: a step that acts after it
+                   takes what reached the chat meanwhile for what was there
+                   before, and a wait after it still collects that
   A message is its id, or {"step": N} for the message that step N sent or
   edited, counting the steps from 1. A step of another account can be named
   this way only in a supergroup or a channel, where every account sees the
@@ -906,7 +910,7 @@ Usage: agentg run [OPTIONS] SOURCE
   by default the one of -a. join, leave, unblock, add_member,
   remove_member, ban, unban, promote and demote collect a reaction only with
   an expectation or "watch", and leave only with "watch"; block takes only
-  "as"; member, download and delete collect none.
+  "as"; member, download and delete collect none; pause takes no other key.
   The top-level "peer", "timeout" and "settle" apply to every step, but the
   timeout of a download is its own.
 

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import pytest
 from telethon import utils
@@ -138,6 +139,31 @@ def test_hold_time_covers_every_step():
     assert scenario.hold_seconds(loaded) == 40
 
 
+def test_hold_time_covers_a_pause():
+    loaded = {"peer": "@bot", "timeout": 10, "steps": [{"send": "/a"}, {"pause": 2.5}]}
+
+    assert scenario.hold_seconds(loaded) == 12.5
+
+
+def test_pause_waits_its_seconds_between_the_steps_around_it(tmp_path, calls):
+    source = write_scenario(
+        tmp_path, {"peer": "@bot", "steps": [{"send": "/pay"}, {"pause": 0.2}, {"click": "Receipt"}]}
+    )
+    started = time.monotonic()
+
+    result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
+
+    assert time.monotonic() - started >= 0.2
+    assert [step["status"] for step in result["steps"]] == ["ok", "ok", "ok"]
+    assert result["steps"][1] == {"step": 2, "do": {"pause": 0.2}, "status": "ok"}
+
+
+def test_pause_needs_no_account():
+    loaded = {"peer": "@bot", "steps": [{"send": "/a", "as": "bob"}, {"pause": 1}]}
+
+    assert scenario.account_names(loaded, None) == {"bob"}
+
+
 def test_telegram_error_in_a_step_keeps_earlier_results_and_its_exit_code(tmp_path, calls, monkeypatch):
     from telethon import errors
 
@@ -201,6 +227,11 @@ def test_step_without_message_ids_keeps_the_cursor_for_a_later_wait(tmp_path, ca
         {"send": ""},
         {"send": 42},
         {"wait": "yes"},
+        {"pause": 0},
+        {"pause": "2"},
+        {"pause": True},
+        {"pause": 2, "expect": "menu"},
+        {"pause": 2, "as": "bob"},
         {"send": "/start", "expect": ""},
         {"send": "/start", "timeout": "30"},
         {"send": "/start", "timeout": float("nan")},

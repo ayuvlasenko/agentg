@@ -1,3 +1,4 @@
+import asyncio
 import json
 import math
 import sys
@@ -43,6 +44,7 @@ ACTION_KEYS = {
     "edit": {"as", "peer", "watch", *REACTION_KEYS},
     "forward": {"as", "peer", "watch", *REACTION_KEYS},
     "delete": {"as", "peer"},
+    "pause": set(),
 }
 ACTIONS = tuple(ACTION_KEYS)
 IN_CHAT = {action for action, keys in ACTION_KEYS.items() if "peer" in keys}
@@ -144,6 +146,9 @@ def _check_value(where: str, action: str, step: dict, senders: set[int]) -> None
     elif action == "wait":
         if value is not True:
             _invalid(f'{where}: "wait" must be true')
+    elif action == "pause":
+        if not _is_duration(value):
+            _invalid(f'{where}: "pause" must be a positive number of seconds')
     elif action == "click":
         _check_click(where, value, senders)
     elif action == "inline":
@@ -275,14 +280,14 @@ def _check_keys(where: str, data: dict, allowed: set[str]) -> None:
 
 def _check_durations(where: str, data: dict) -> None:
     for key in ("timeout", "settle"):
-        value = data.get(key)
-        if key in data and not (
-            isinstance(value, int | float)
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-            and value > 0
-        ):
+        if key in data and not _is_duration(data[key]):
             _invalid(f'{where}: "{key}" must be a positive number of seconds')
+
+
+def _is_duration(value: object) -> bool:
+    return (
+        isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+    )
 
 
 def _take_paths_from(base: Path, step: dict) -> None:
@@ -322,10 +327,15 @@ def _invalid(message: str) -> None:
 
 
 def hold_seconds(scenario: dict) -> float:
-    return sum(
-        _download_timeout(step) if "download" in step else waiting_for(scenario, step).timeout
-        for step in scenario["steps"]
-    )
+    return sum(_step_seconds(scenario, step) for step in scenario["steps"])
+
+
+def _step_seconds(scenario: dict, step: dict) -> float:
+    if "pause" in step:
+        return step["pause"]
+    if "download" in step:
+        return _download_timeout(step)
+    return waiting_for(scenario, step).timeout
 
 
 def _download_timeout(step: dict) -> float:
@@ -333,7 +343,7 @@ def _download_timeout(step: dict) -> float:
 
 
 def account_names(scenario: dict, default: str | None) -> set[str | None]:
-    return {step.get("as", default) for step in scenario["steps"]}
+    return {step.get("as", default) for step in scenario["steps"] if "pause" not in step}
 
 
 def waiting_for(scenario: dict, step: dict) -> Waiting:
@@ -423,6 +433,12 @@ async def run_scenario(clients: dict[str, TelegramClient], scenario: dict, defau
 
     results = []
     for number, step in enumerate(scenario["steps"], 1):
+        if "pause" in step:
+            await asyncio.sleep(step["pause"])
+            log.note("step", number=number, action="pause", status="ok")
+            results.append({"step": number, "do": step, "status": "ok"})
+            continue
+
         account = step.get("as", default)
         try:
             outcome, acted_in = await run_step(
