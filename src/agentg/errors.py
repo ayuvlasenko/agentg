@@ -83,6 +83,10 @@ def describe_error(error: Exception) -> tuple[dict, int]:
     return {"error": snake_case(type(error).__name__), "message": str(error)}, EXIT_ERROR
 
 
+def foreseen(error: Exception) -> bool:
+    return isinstance(error, AgentgError | errors.RPCError | errors.AuthKeyNotFound)
+
+
 def with_details(error: Exception, **details) -> AgentgError:
     payload, exit_code = describe_error(error)
     described = AgentgError(payload.pop("error"), payload.pop("message"), **payload, **details)

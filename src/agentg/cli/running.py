@@ -9,7 +9,7 @@ from telethon import TelegramClient
 
 from agentg import accounts, locks, log
 from agentg.accounts import Account
-from agentg.errors import STATUS_EXIT_CODES, OutcomeFailed, describe_error
+from agentg.errors import STATUS_EXIT_CODES, OutcomeFailed, describe_error, foreseen
 from agentg.reaction import Waiting
 from agentg.serialize import json_default
 from agentg.session import open_client
@@ -23,6 +23,8 @@ def respond(action: Callable[[], dict]) -> None:
         _emit(outcome.payload)
         sys.exit(outcome.exit_code)
     except Exception as error:
+        if not foreseen(error):
+            log.note_traceback(error)
         _fail(*describe_error(error))
     _emit(payload)
 

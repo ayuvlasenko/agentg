@@ -1,11 +1,15 @@
 import warnings
+from contextlib import asynccontextmanager
 
 import pytest
 from click.testing import CliRunner
+from telethon.tl import types
 
+from agentg import accounts, locks, log, paths
 from agentg import cli as cli_module
-from agentg import locks, log, paths
 from agentg.accounts import Account
+from agentg.cli import running
+from agentg.errors import AgentgError
 
 pytestmark = pytest.mark.usefixtures("detached_log_handlers")
 
@@ -162,6 +166,34 @@ def test_send_logs_its_text_once_the_command_line_is_parsed():
 
     content = paths.log_file().read_text()
     assert "cmd=\"send @bot 'my text' --timeout 3\" event=error error=no_account" in content
+
+
+class BrokenClient:
+    async def get_me(self):
+        return {}["user"]
+
+
+@pytest.mark.parametrize("raised", [None, AgentgError("no_account", "No account is logged in.")])
+def test_an_error_nobody_foresaw_leaves_its_traceback_in_the_log(monkeypatch, raised):
+    @asynccontextmanager
+    async def fake_open_client(account, **options):
+        if raised is not None:
+            raise raised
+        yield BrokenClient()
+
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    accounts.record_user(Account("alice"), types.User(id=1), "main")
+    log.setup(["whoami"])
+
+    result = CliRunner().invoke(cli_module.cli, ["whoami"])
+
+    content = paths.log_file().read_text()
+    assert result.exit_code == 1
+    if raised is None:
+        assert "event=traceback error=KeyError" in content
+        assert "in get_me" in content
+    else:
+        assert "event=traceback" not in content
 
 
 def test_library_warnings_go_to_the_log_instead_of_stderr(capsys):

@@ -8,7 +8,7 @@ from telethon.tl import types
 from agentg import clicks, inline, log, members, membership, messages, reaction
 from agentg.buttons import ButtonSelector
 from agentg.downloads import message_with_file, save_file
-from agentg.errors import EXIT_FLOOD_WAIT, AgentgError, describe_error
+from agentg.errors import EXIT_FLOOD_WAIT, AgentgError, describe_error, foreseen
 from agentg.peers import resolve_peer
 from agentg.reaction import Waiting
 from agentg.scenario_format import ASKING_KEYS, IN_CHAT, action_of, download_timeout, message_of, waiting_for
@@ -139,6 +139,8 @@ async def run_scenario(clients: dict[str, TelegramClient], scenario: dict, defau
             if own is not None:
                 sent[number] = Origin(account, acted_in, own["id"])
         except Exception as error:
+            if not foreseen(error):
+                log.note_traceback(error)
             details, exit_code = describe_error(error)
             status = "flood_wait" if exit_code == EXIT_FLOOD_WAIT else "error"
             payload = {"status": status, "exit_code": exit_code, **details}

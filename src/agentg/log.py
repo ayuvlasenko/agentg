@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import shlex
+import traceback
 
 from agentg.paths import log_file
 
@@ -80,6 +81,10 @@ def command_line() -> str:
 
 def note(event: str, **fields) -> None:
     logger.info(_format(event, fields))
+
+
+def note_traceback(error: BaseException) -> None:
+    note("traceback", error=type(error).__name__, trace="".join(traceback.format_exception(error)))
 
 
 def _format(event: str, fields: dict) -> str:

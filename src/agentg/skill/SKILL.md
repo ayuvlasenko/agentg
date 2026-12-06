@@ -282,7 +282,7 @@ The lock exists because Telegram revokes a session that two clients use at the s
 
 ## When something is off
 
-`~/.local/state/agentg/agentg.log` records what each command did: lock waits, connection time, every update from the chat by message id, fallback polls, how each wait ended, scenario steps and errors. When a call is slow, fails oddly, or returns changes you cannot explain, read its lines with `tail -n 40 ~/.local/state/agentg/agentg.log` before guessing. It holds the texts too: the command line with the text you sent and the expected texts, and each collected message with its text. Login codes and the api_hash are masked.
+`~/.local/state/agentg/agentg.log` records what each command did: lock waits, connection time, every update from the chat by message id, fallback polls, how each wait ended, scenario steps and errors, with a traceback for an error agentg did not foresee. When a call is slow, fails oddly, or returns changes you cannot explain, read its lines with `tail -n 40 ~/.local/state/agentg/agentg.log` before guessing. It holds the texts too: the command line with the text you sent and the expected texts, and each collected message with its text. Login codes and the api_hash are masked.
 
 ## Conduct
 

@@ -220,7 +220,7 @@ agentg creates them with mode 0600 in directories with mode 0700. A session file
 
 ### Log
 
-Every command appends to `~/.local/state/agentg/agentg.log` (under `$XDG_STATE_HOME` when it is set), one `key=value` line per event: the command with its exit code and duration, the wait for the account lock, the connection, each update from the chat, fallback polls, how each wait ended, scenario steps and errors. The command line keeps the sent and expected texts, and each collected message is logged with its text. Login codes and the api_hash are masked. A command line that agentg rejects is logged by its subcommand alone, since a mistyped option could carry a secret; `AGENTG_LOG=debug` logs it whole and adds Telethon's own messages. When the file grows past 10 MB, the next command moves it to `agentg.log.1`.
+Every command appends to `~/.local/state/agentg/agentg.log` (under `$XDG_STATE_HOME` when it is set), one `key=value` line per event: the command with its exit code and duration, the wait for the account lock, the connection, each update from the chat, fallback polls, how each wait ended, scenario steps and errors, with the traceback of an error agentg did not foresee. The command line keeps the sent and expected texts, and each collected message is logged with its text. Login codes and the api_hash are masked. A command line that agentg rejects is logged by its subcommand alone, since a mistyped option could carry a secret; `AGENTG_LOG=debug` logs it whole and adds Telethon's own messages. When the file grows past 10 MB, the next command moves it to `agentg.log.1`.
 
 ### One session, one client
 

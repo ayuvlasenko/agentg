@@ -6,7 +6,7 @@ import pytest
 from telethon import utils
 from telethon.tl import types
 
-from agentg import scenario, scenario_format
+from agentg import log, paths, scenario, scenario_format
 from agentg.errors import AgentgError
 from agentg.reaction import Waiting
 from agentg.scenario import run_scenario
@@ -116,6 +116,21 @@ def test_step_error_is_reported_in_the_step(tmp_path, monkeypatch):
 
     assert result["status"] == "error"
     assert result["steps"][0]["error"] == "button_not_found"
+
+
+@pytest.mark.usefixtures("detached_log_handlers")
+def test_step_that_fails_in_a_way_nobody_foresaw_leaves_its_traceback_in_the_log(tmp_path, monkeypatch):
+    async def press_button(*args, **kwargs):
+        return {}["status"]
+
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
+    source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"click": "Pay"}]})
+    log.setup(["run", source])
+
+    result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
+
+    assert result["steps"][0]["error"] == "key_error"
+    assert "event=traceback error=KeyError" in paths.log_file().read_text()
 
 
 def test_pause_waits_its_seconds_between_the_steps_around_it(tmp_path, calls):
