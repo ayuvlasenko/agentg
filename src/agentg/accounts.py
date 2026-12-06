@@ -255,6 +255,13 @@ def record_skill_folder(folder: Path) -> None:
         config["skill_folders"] = sorted({*config.get("skill_folders", []), str(folder)})
 
 
+def forget_skill_folders(folders: set[Path]) -> None:
+    with editing_config() as config:
+        config["skill_folders"] = sorted(
+            {*config.get("skill_folders", [])} - {str(folder) for folder in folders}
+        )
+
+
 def skill_folders() -> list[Path]:
     return [Path(folder) for folder in load_config().get("skill_folders", [])]
 
