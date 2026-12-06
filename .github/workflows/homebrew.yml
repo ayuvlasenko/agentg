@@ -1,0 +1,42 @@
+name: Homebrew formula
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  formula:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: Homebrew/actions/setup-homebrew@main
+
+      - name: Point the formula at the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          brew tap ayuvlasenko/tap
+          brew trust ayuvlasenko/tap
+          formula="$(brew --repo ayuvlasenko/tap)/Formula/agentg.rb"
+          url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          sha256="$(curl -fsSL "$url" | sha256sum | cut -d ' ' -f 1)"
+          sed -i -E "s|^  url \".*\"$|  url \"${url}\"|; s|^  sha256 \".*\"$|  sha256 \"${sha256}\"|" "$formula"
+          brew update-python-resources ayuvlasenko/tap/agentg
+
+      - name: Install and test the formula
+        run: |
+          brew install --build-from-source ayuvlasenko/tap/agentg
+          brew test ayuvlasenko/tap/agentg
+
+      - name: Push the formula
+        env:
+          TAG: ${{ github.ref_name }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          cd "$(brew --repo ayuvlasenko/tap)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "agentg ${TAG#v}"
+          git push "https://x-access-token:${TAP_TOKEN}@github.com/ayuvlasenko/homebrew-tap.git" HEAD:main

@@ -26,9 +26,16 @@ The agent reads what the bot did under `changes` and goes on, for example with `
 
 ## Quick start
 
-agentg runs on Linux and macOS. It installs with [uv](https://docs.astral.sh/uv/), which also brings Python 3.12 or later when the machine has none.
+agentg runs on Linux and macOS. It installs with [Homebrew](https://brew.sh) or with [uv](https://docs.astral.sh/uv/); either brings the Python it needs.
 
-1. Install agentg and its agent skill:
+1. Install agentg and its agent skill, with Homebrew:
+
+   ```bash
+   brew install ayuvlasenko/tap/agentg
+   agentg skill install
+   ```
+
+   or with uv:
 
    ```bash
    uv tool install git+https://github.com/ayuvlasenko/agentg@v0.2.0
