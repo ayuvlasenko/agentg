@@ -7,8 +7,8 @@ from telethon import utils
 from telethon.tl import types
 
 from agentg import scenario
-from agentg.actions import Waiting
 from agentg.errors import AgentgError
+from agentg.reaction import Waiting
 from agentg.scenario import load_scenario, run_scenario
 from tests.conftest import AnswersByName
 
@@ -47,17 +47,17 @@ def calls(monkeypatch):
         recorded.append(("send", text, waiting))
         return reply("expectation_failed" if text == "/broken" else "ok")
 
-    async def press_button(client, peer, message_id, waiting, *, text, position, data, **options):
-        recorded.append(("click", text or position or data, waiting))
+    async def press_button(client, peer, message_id, selector, waiting, watch=None, requested=None):
+        recorded.append(("click", selector.text or selector.position or selector.data, waiting))
         return reply()
 
     async def wait_for(client, peer, after, waiting, seen=None):
         recorded.append(("wait", after, waiting))
         return reply()
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     return recorded
 
 
@@ -108,7 +108,7 @@ def test_step_error_is_reported_in_the_step(tmp_path, monkeypatch):
     async def press_button(*args, **kwargs):
         raise AgentgError("button_not_found", "No button matches")
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"click": "Pay"}]})
 
     result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
@@ -170,7 +170,7 @@ def test_telegram_error_in_a_step_keeps_earlier_results_and_its_exit_code(tmp_pa
     async def press_button(*args, **kwargs):
         raise errors.MessageIdInvalidError(request=None)
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"send": "/start"}, {"click": "Pay"}]})
 
     result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
@@ -192,7 +192,7 @@ def test_flood_wait_in_a_step_is_its_own_status(tmp_path, monkeypatch):
     async def send_message(*args, **kwargs):
         raise errors.FloodWaitError(request=None, capture=30)
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"send": "/start"}]})
 
     result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
@@ -206,7 +206,7 @@ def test_step_without_message_ids_keeps_the_cursor_for_a_later_wait(tmp_path, ca
     async def press_button(*args, **kwargs):
         return {"status": "ok", "callback": {"answered": True, "message": "Saved"}, "changes": []}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(
         tmp_path, {"peer": "@bot", "steps": [{"send": "/start"}, {"click": "Save"}, {"wait": True}]}
     )
@@ -268,7 +268,7 @@ def test_scenario_that_opens_with_a_step_without_ids_waits_after_the_newest_mess
     async def press_button(*args, **kwargs):
         return {"status": "ok", "callback": {"answered": True, "message": "Saved"}, "changes": []}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"click": "Save"}, {"wait": True}]})
 
     asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
@@ -311,7 +311,7 @@ def test_join_collects_a_reaction_only_when_asked(tmp_path, monkeypatch):
         return await act() | collected
 
     monkeypatch.setattr(scenario.membership, "join", join)
-    monkeypatch.setattr(scenario.actions, "observe", observe)
+    monkeypatch.setattr(scenario.reaction, "observe", observe)
     source = write_scenario(
         tmp_path,
         {
@@ -402,11 +402,11 @@ def test_album_files_of_a_send_step_are_found_next_to_the_scenario(tmp_path, mon
 def test_click_step_passes_consent_and_location(tmp_path, monkeypatch):
     presses = []
 
-    async def press_button(client, peer, message_id, waiting, **options):
-        presses.append(options)
+    async def press_button(client, peer, message_id, selector, waiting, watch=None, requested=None):
+        presses.append(requested)
         return {"status": "ok", "changes": [], "last_id": 1}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(
         tmp_path,
         {
@@ -420,8 +420,8 @@ def test_click_step_passes_consent_and_location(tmp_path, monkeypatch):
 
     asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
 
-    assert (presses[0]["share_phone"], presses[0]["location"]) == (True, None)
-    assert (presses[1]["share_phone"], presses[1]["location"]) == (False, (55.75, 37.62))
+    assert (presses[0].share_phone, presses[0].location) == (True, None)
+    assert (presses[1].share_phone, presses[1].location) == (False, (55.75, 37.62))
 
 
 @pytest.mark.parametrize(
@@ -453,8 +453,8 @@ def test_steps_act_as_their_accounts_with_their_own_cursors(tmp_path, monkeypatc
         seen.append((client.name, after))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     alice, bob = FakeClient(), FakeClient()
     alice.name, bob.name = "alice", "bob"
     source = write_scenario(
@@ -518,8 +518,8 @@ def test_wait_starts_from_what_earlier_steps_saw_in_its_chat(tmp_path, monkeypat
         baselines.append((after, dict(seen)))
         return {"status": "ok", "changes": [{"change": "edited", "id": 812, "text": "Done"}], "last_id": 812}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     steps = [{"send": "/generate"}, {"wait": True}, {"wait": True}]
     source = write_scenario(tmp_path, {"peer": "@my_bot", "steps": steps})
 
@@ -555,8 +555,8 @@ def test_wait_does_not_start_from_a_sent_message_the_bot_deleted_or_edited(tmp_p
         baselines.append(dict(seen))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     steps = [{"send": "/secret"}, {"wait": True}, {"send": "/menu"}, {"wait": True}]
     source = write_scenario(tmp_path, {"peer": -1001234567890, "steps": steps})
 
@@ -577,8 +577,8 @@ def test_wait_in_a_chat_starts_where_it_stood_before_a_send_there_that_watched_a
         cursors.append((after, dict(seen)))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     steps = [{"send": "/report", "watch": "@my_bot"}, {"wait": True}, {"wait": True, "peer": "@my_bot"}]
     source = write_scenario(tmp_path, {"peer": -1001234567890, "steps": steps})
 
@@ -600,9 +600,9 @@ def test_scenario_forgets_a_message_its_own_step_deleted(tmp_path, monkeypatch):
         baselines.append(dict(seen))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
     monkeypatch.setattr(scenario.messages, "delete_messages", delete_messages)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
 
     run(tmp_path, [{"send": "/secret"}, {"wait": True}, {"delete": {"step": 1}}, {"wait": True}])
 
@@ -620,7 +620,7 @@ def test_wait_starts_from_the_text_the_scenario_itself_edited_in(tmp_path, messa
         return {"status": "ok", "changes": [], "last_id": after}
 
     monkeypatch.setattr(scenario.messages, "edit_message", edit_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
 
     run(
         tmp_path, [{"send": "Draft"}, {"edit": {"message": {"step": 1}, "text": "Published"}}, {"wait": True}]
@@ -729,7 +729,7 @@ def test_inline_step_sends_the_picked_result_and_collects_like_send(tmp_path, mo
         sent.append((bot.user_id, query, pick, waiting.expect))
         return {"sent": {"id": 5}, "status": "ok", "changes": [], "last_id": 5}
 
-    monkeypatch.setattr(scenario.actions, "send_inline_result", send_inline_result)
+    monkeypatch.setattr(scenario.inline, "send_inline_result", send_inline_result)
     source = write_scenario(
         tmp_path,
         {
@@ -764,7 +764,7 @@ def message_calls(monkeypatch):
 
         return act
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
     for name, function in {
         "vote": "vote",
         "react": "react",
@@ -843,10 +843,10 @@ def test_forward_takes_a_step_message_from_the_chat_it_was_sent_to(tmp_path, mes
 
 
 def test_click_that_sent_nothing_cannot_be_referred_to(tmp_path, message_calls, monkeypatch):
-    async def press_button(client, peer, message_id, waiting, **options):
+    async def press_button(*args, **kwargs):
         return {"status": "ok", "callback": {"answered": True}, "changes": [], "last_id": 900}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     steps = [{"click": "Menu"}, {"send": "/ban", "reply_to": {"step": 1}}]
 
     result = run(tmp_path, steps)

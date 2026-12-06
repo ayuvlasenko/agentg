@@ -1,17 +1,32 @@
 from collections.abc import Callable, Iterable, Sequence
+from functools import partial
 
 from telethon import TelegramClient, errors
 from telethon.tl import functions, types
 from telethon.tl.custom import Message
 
 from agentg import log
-from agentg.actions import Waiting, observe, other_chat, send_and_observe
+from agentg.content import post
 from agentg.errors import AgentgError
+from agentg.reaction import Waiting, observe, other_chat, send_and_observe
 from agentg.serialize import serialize_media, serialize_message, serialize_reactions
 from agentg.watch import SNAPSHOT_SIZE
 
 SCAN_SIZE = 100
 SENDERS_TELEGRAM_DOES_NOT_FILTER = (types.InputPeerUser, types.InputPeerSelf)
+
+
+async def send_message(
+    client: TelegramClient,
+    peer,
+    content: dict,
+    waiting: Waiting | None,
+    reply_to: int | None = None,
+    watch=None,
+) -> dict:
+    return await send_and_observe(
+        client, peer, partial(post, client, peer, content, reply_to), waiting, watch
+    )
 
 
 async def history_page(

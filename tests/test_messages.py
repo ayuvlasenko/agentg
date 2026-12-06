@@ -5,8 +5,8 @@ from telethon import errors
 from telethon.tl import functions, types
 
 from agentg import messages
-from agentg.actions import Waiting
 from agentg.errors import AgentgError
+from agentg.reaction import Waiting
 from tests.conftest import SENT_AT, make_message
 from tests.test_watch import FakeChat, reactions
 

@@ -27,22 +27,16 @@ from agentg import (
     skills,
 )
 from agentg.accounts import Account
-from agentg.actions import (
-    DEFAULT_SETTLE,
-    DEFAULT_TIMEOUT,
-    STATUS_EXIT_CODES,
-    Waiting,
-    inline_results,
-    press_button,
-    send_inline_result,
-    send_message,
-    wait_for,
-)
+from agentg.buttons import ButtonSelector
+from agentg.clicks import RequestedData, press_button
 from agentg.dialogs import Position, dialog_page, parse_cursor
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file
-from agentg.errors import AgentgError, OutcomeFailed, describe_error
+from agentg.errors import STATUS_EXIT_CODES, AgentgError, OutcomeFailed, describe_error
+from agentg.inline import inline_results, send_inline_result
 from agentg.login import log_in
+from agentg.messages import send_message
 from agentg.peers import resolve_if_given, resolve_peer, resolve_user
+from agentg.reaction import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting, wait_for
 from agentg.serialize import (
     json_default,
     serialize_entity,
@@ -977,20 +971,15 @@ def click_button(
 
     async def work(client: TelegramClient) -> dict:
         entity = await resolve_peer(client, peer)
-        payload = await press_button(
-            client,
-            entity,
-            message_id,
-            waiting,
-            text=text,
-            position=pos,
-            data=data,
-            watch=await resolve_if_given(client, watch),
+        requested = RequestedData(
             share_phone=share_phone,
             location=location,
             chosen=tuple([await resolve_peer(client, choice) for choice in choices]),
             web_data=web_data,
         )
+        watched = await resolve_if_given(client, watch)
+        selector = ButtonSelector(text=text, position=pos, data=data)
+        payload = await press_button(client, entity, message_id, selector, waiting, watched, requested)
         return checked(payload)
 
     run_waiting(account_name, work, waiting)

@@ -11,6 +11,10 @@ EXIT_NO_REACTION = 4
 EXIT_FLOOD_WAIT = 5
 EXIT_ACCOUNT_BUSY = 6
 EXIT_EXPECTATION_FAILED = 7
+STATUS_EXIT_CODES = {
+    "no_reaction": EXIT_NO_REACTION,
+    "expectation_failed": EXIT_EXPECTATION_FAILED,
+}
 
 RPC_ERROR_CODES = {error_class: code for code, error_class in rpc_errors_dict.items()} | {
     error_class: re.sub(r"_?\(\\d\+\)", "", pattern) for pattern, error_class in rpc_errors_re

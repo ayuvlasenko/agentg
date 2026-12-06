@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 from telethon import TelegramClient, errors, utils
 from telethon.tl import functions, types
 
-from agentg.actions import Waiting, observe, wait_for
 from agentg.errors import AgentgError, option
 from agentg.peers import name_matches, parse_peer, resolve_peer
+from agentg.reaction import Waiting, observe, wait_for
 from agentg.serialize import serialize_chat, serialize_entity, without_none
 
 RIGHT_FIELDS = {

@@ -165,6 +165,12 @@ class ChatSignals:
             for handler in (self.on_message, self.on_edit, self.on_delete, self.on_typing, self.on_reactions):
                 self._client.remove_event_handler(handler)
 
+    def __enter__(self) -> "ChatSignals":
+        return self
+
+    def __exit__(self, *raised) -> None:
+        self.close()
+
     async def on_message(self, event) -> None:
         pts = _pts(event)
         log.note("update", kind="new", id=event.message.id, out=bool(event.out), pts=pts)
@@ -221,6 +227,9 @@ class ChatSignals:
         if toast:
             self.toasts.append(toast)
         self._changed.set()
+
+    def expect_answer(self) -> None:
+        self.answer_pending = True
 
     def answer_came(self) -> None:
         self.answer_pending = False

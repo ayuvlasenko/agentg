@@ -8,13 +8,14 @@ from pathlib import Path
 from telethon import TelegramClient, utils
 from telethon.tl import types
 
-from agentg import actions, content, log, membership, messages
-from agentg.actions import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
+from agentg import clicks, content, inline, log, membership, messages, reaction
+from agentg.buttons import ButtonSelector
 from agentg.config import LOCAL_NAME
 from agentg.content import is_count, is_text
 from agentg.downloads import DOWNLOAD_TIMEOUT, message_with_file, save_file
 from agentg.errors import EXIT_FLOOD_WAIT, AgentgError, describe_error
 from agentg.peers import resolve_peer
+from agentg.reaction import DEFAULT_SETTLE, DEFAULT_TIMEOUT, Waiting
 from agentg.serialize import serialize_media
 
 READING = {"member", "download"}
@@ -479,7 +480,7 @@ async def run_step(
 
     payload, acted_in = await _perform(client, action, step, chat, watch, waiting, memory, sender)
     watched = acted_in if watch is None else await client.get_peer_id(watch)
-    own = actions.own_messages(payload)
+    own = reaction.own_messages(payload)
     if "last_id" in payload and watched is not None:
         memory.remember(watched, payload, own if watched == acted_in else [])
     if own and watched != acted_in:
@@ -504,7 +505,7 @@ async def _perform(
 
     if action == "send":
         reply_to = sender.message_id(step["reply_to"], in_chat) if "reply_to" in step else step.get("topic")
-        payload = await actions.send_message(
+        payload = await messages.send_message(
             client, chat, message_of(value), waiting, reply_to=reply_to, watch=watch
         )
         return payload, in_chat
@@ -514,30 +515,29 @@ async def _perform(
     if action == "click":
         target = value if isinstance(value, dict) else {"text": value}
         position = target.get("pos")
-        payload = await actions.press_button(
-            client,
-            chat,
-            sender.message_id(target["message"], in_chat) if "message" in target else None,
-            waiting,
+        selector = ButtonSelector(
             text=target.get("text"),
             position=tuple(position) if position is not None else None,
             data=target.get("data"),
-            watch=watch,
+        )
+        requested = clicks.RequestedData(
             share_phone=target.get("share_phone", False),
             location=tuple(target["location"]) if "location" in target else None,
             chosen=tuple([await memory.peer(client, choice) for choice in target.get("choose", [])]),
             web_data=target.get("web_data"),
         )
+        message_id = sender.message_id(target["message"], in_chat) if "message" in target else None
+        payload = await clicks.press_button(client, chat, message_id, selector, waiting, watch, requested)
         return payload, in_chat
     if action == "wait":
         after = memory.cursors[in_chat]
-        return await actions.wait_for(client, chat, after, waiting, memory.messages.get(in_chat)), in_chat
+        return await reaction.wait_for(client, chat, after, waiting, memory.messages.get(in_chat)), in_chat
     if action == "join":
         return await _join(client, value, waiting, watch, memory)
 
     if action == "inline":
         bot = await memory.peer(client, value["bot"])
-        payload = await actions.send_inline_result(
+        payload = await inline.send_inline_result(
             client, chat, bot, value.get("query", ""), value["pick"], waiting, watch=watch
         )
         return payload, in_chat
@@ -588,7 +588,7 @@ async def _join(
         entered.append(await membership.join(client, target, before_a_wait=True))
         return entered[0].payload
 
-    payload = await actions.observe(client, watch, join, waiting)
+    payload = await reaction.observe(client, watch, join, waiting)
     joined = entered[0]
     if joined.chat is None:
         return payload, None

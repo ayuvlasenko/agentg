@@ -7,8 +7,8 @@ from telethon import errors, utils
 from telethon.tl import functions, types
 
 from agentg import membership
-from agentg.actions import Waiting
 from agentg.errors import AgentgError
+from agentg.reaction import Waiting
 from agentg.watch import SNAPSHOT_SIZE
 from tests.conftest import SENT_AT, make_message
 

@@ -458,7 +458,7 @@ def test_run_exits_with_the_code_of_the_step_that_failed(
         yield ScenarioClient()
 
     monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(cli_module.scenario.messages, "send_message", send_message)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     source = tmp_path / "scenario.json"
     source.write_text(
@@ -483,7 +483,7 @@ def test_run_opens_each_account_of_the_scenario_once_in_name_order(tmp_path, mon
         return {"status": "ok", "changes": [], "last_id": 1}
 
     monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(cli_module.scenario.messages, "send_message", send_message)
     for name in ("alice", "bob", "carol"):
         accounts.record_user(Account(name), types.User(id=len(name)), "main")
     source = tmp_path / "scenario.json"
@@ -541,7 +541,7 @@ def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkey
         return {"status": "ok", "changes": [], "last_id": 1}
 
     monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(cli_module.scenario.messages, "send_message", send_message)
     monkeypatch.setattr(locks, "HOLD_MARGIN_SECONDS", 0)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     source = tmp_path / "scenario.json"

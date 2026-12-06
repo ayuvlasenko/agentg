@@ -4,8 +4,7 @@ import pytest
 from telethon.tl import types
 from telethon.tl.custom import MessageButton
 
-from agentg.actions import locate_button
-from agentg.buttons import find_button
+from agentg.buttons import ButtonSelector, find_button, locate_button
 from agentg.errors import AgentgError
 from tests.conftest import make_message
 
@@ -28,14 +27,14 @@ ROWS = [
 
 
 def test_button_is_found_by_text_position_or_data():
-    assert find_button(ROWS, text="No").data == b"answer:no"
-    assert find_button(ROWS, position=(0, 0)).text == "Yes"
-    assert find_button(ROWS, data="again:2").data == b"again:2"
+    assert find_button(ROWS, ButtonSelector(text="No")).data == b"answer:no"
+    assert find_button(ROWS, ButtonSelector(position=(0, 0))).text == "Yes"
+    assert find_button(ROWS, ButtonSelector(data="again:2")).data == b"again:2"
 
 
 def test_missing_button_error_lists_what_is_there():
     with pytest.raises(AgentgError) as error:
-        find_button(ROWS, text="Maybe")
+        find_button(ROWS, ButtonSelector(text="Maybe"))
 
     assert error.value.code == "button_not_found"
     assert error.value.details["buttons"][0] == ["Yes", "No"]
@@ -43,7 +42,7 @@ def test_missing_button_error_lists_what_is_there():
 
 def test_same_text_on_several_buttons_asks_for_a_position():
     with pytest.raises(AgentgError) as error:
-        find_button(ROWS, text="Again")
+        find_button(ROWS, ButtonSelector(text="Again"))
 
     assert error.value.code == "button_ambiguous"
     assert '--pos ("pos" in a scenario)' in str(error.value)
@@ -54,7 +53,7 @@ def test_button_without_a_click_action_is_rejected_with_its_details():
     rows = [[inline("Pay 5 XTR", types.InlineButtonTypeBuy())]]
 
     with pytest.raises(AgentgError) as error:
-        find_button(rows, text="Pay 5 XTR")
+        find_button(rows, ButtonSelector(text="Pay 5 XTR"))
 
     assert error.value.code == "unsupported_button"
     assert error.value.details["button"] == {"text": "Pay 5 XTR", "type": "buy"}
@@ -73,7 +72,7 @@ def test_click_without_message_id_names_the_newest_keyboard_when_nothing_matches
     recent = [Message(3, None), Message(2, ROWS[:1]), Message(1, ROWS)]
 
     with pytest.raises(AgentgError) as error:
-        asyncio.run(locate_button(None, "bot", recent, None, text="Maybe", position=None, data=None))
+        asyncio.run(locate_button(None, "bot", recent, None, ButtonSelector(text="Maybe")))
 
     assert error.value.details["newest_buttons"] == [["Yes", "No"]]
 
@@ -90,9 +89,7 @@ def test_click_without_message_id_takes_the_newest_message_that_has_the_button()
 
     recent = [Message(3, [ROWS[0][:1]]), Message(2, ROWS[:1]), Message(1, ROWS)]
 
-    message, button = asyncio.run(
-        locate_button(None, "bot", recent, None, text="No", position=None, data=None)
-    )
+    message, button = asyncio.run(locate_button(None, "bot", recent, None, ButtonSelector(text="No")))
 
     assert message.id == 2
     assert button.data == b"answer:no"
@@ -110,9 +107,7 @@ def test_position_without_message_id_skips_keyboards_too_small_for_it():
 
     recent = [Message(2, [ROWS[0]]), Message(1, ROWS)]
 
-    message, button = asyncio.run(
-        locate_button(None, "bot", recent, None, text=None, position=(2, 1), data=None)
-    )
+    message, button = asyncio.run(locate_button(None, "bot", recent, None, ButtonSelector(position=(2, 1))))
 
     assert message.id == 1
     assert button.data == b"again:2"
@@ -135,7 +130,7 @@ def reply_keyboard(message_id: int, *labels: str):
 
 
 def locate(recent: list, message_id: int | None, label: str):
-    return asyncio.run(locate_button(None, "bot", recent, message_id, text=label, position=None, data=None))
+    return asyncio.run(locate_button(None, "bot", recent, message_id, ButtonSelector(text=label)))
 
 
 def test_reply_keyboard_that_the_bot_replaced_or_removed_is_not_pressed_without_an_id():
