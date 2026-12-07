@@ -3,6 +3,7 @@
 ## Commands
 
 - `uv sync`, `uv run pytest`, `uv run ruff check src tests`, `uv run ruff format src tests`
+- `.github/workflows/checks.yml` runs ruff and pytest on every push to `main` and every pull request, on the lowest Python that `requires-python` allows and on the newest release. Update its matrix when either changes.
 - `uv run python -m agentg.reference` rewrites `src/agentg/skill/reference.md` from the `--help` of every command. A test fails while the file is stale.
 - An `agentg` on `PATH` installed with `uv tool install --editable` runs the checkout it was installed from. In a worktree, run the worktree's own code with `uv run agentg`.
 
