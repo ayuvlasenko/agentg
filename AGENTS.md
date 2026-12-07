@@ -6,6 +6,10 @@
 - `uv run python -m agentg.reference` rewrites `src/agentg/skill/reference.md` from the `--help` of every command. A test fails while the file is stale.
 - An `agentg` on `PATH` installed with `uv tool install --editable` runs the checkout it was installed from. In a worktree, run the worktree's own code with `uv run agentg`.
 
+## Architecture
+
+- `docs/architecture.md` maps the modules, follows a command from the command line to its JSON and explains how a bot's reaction is collected. Read it before changing `watch.py`, `reaction.py`, `clicks.py`, `locks.py` or `session.py`, and update it in the same commit when a responsibility moves between modules.
+
 ## Contract
 
 - The JSON output, the exit codes, the command flags and the scenario format are what agents depend on. A change to any of them is breaking.

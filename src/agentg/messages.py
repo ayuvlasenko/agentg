@@ -1,17 +1,41 @@
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from functools import partial
 
 from telethon import TelegramClient, errors
 from telethon.tl import functions, types
 from telethon.tl.custom import Message
 
 from agentg import log
-from agentg.actions import Waiting, observe, other_chat, send_and_observe
+from agentg.content import post
 from agentg.errors import AgentgError
+from agentg.reaction import Waiting, observe, other_chat, send_and_observe
 from agentg.serialize import serialize_media, serialize_message, serialize_reactions
 from agentg.watch import SNAPSHOT_SIZE
 
 SCAN_SIZE = 100
 SENDERS_TELEGRAM_DOES_NOT_FILTER = (types.InputPeerUser, types.InputPeerSelf)
+
+
+@dataclass(frozen=True)
+class Wanted:
+    fits: Callable[[Message], bool]
+    error: str
+    when_newest: str
+    when_named: str | None = None
+
+
+async def send_message(
+    client: TelegramClient,
+    peer,
+    content: dict,
+    waiting: Waiting | None,
+    reply_to: int | None = None,
+    watch=None,
+) -> dict:
+    return await send_and_observe(
+        client, peer, partial(post, client, peer, content, reply_to), waiting, watch
+    )
 
 
 async def history_page(
@@ -80,7 +104,7 @@ async def vote(
     watch=None,
 ) -> dict:
     watch = await other_chat(client, peer, watch)
-    message = await target(client, peer, message_id, _has_poll, "no_poll", "has a poll", "has no poll")
+    message = await target(client, peer, message_id, WITH_POLL)
     answers = message.media.poll.answers
     unknown = [option for option in options if option >= len(answers)]
     if unknown:
@@ -109,15 +133,7 @@ async def react(
     watch=None,
 ) -> dict:
     watch = await other_chat(client, peer, watch)
-    message = await target(
-        client,
-        peer,
-        message_id,
-        lambda message: message_id is not None or _takes_a_reaction_of_others(message),
-        "no_message",
-        "comes from another participant",
-        "cannot take a reaction",
-    )
+    message = await target(client, peer, message_id, REACTABLE)
 
     reacted_as: list[dict] = []
 
@@ -202,27 +218,19 @@ async def _act_on(
     return await observe(client, peer, act, waiting, also=[message.id], reacted_as=reacted_as)
 
 
-async def target(
-    client: TelegramClient,
-    peer,
-    message_id: int | None,
-    fits: Callable[[Message], bool],
-    code: str,
-    wanted: str,
-    unfit: str,
-) -> Message:
+async def target(client: TelegramClient, peer, message_id: int | None, wanted: Wanted) -> Message:
     if message_id is None:
         recent = await client.get_messages(peer, limit=SNAPSHOT_SIZE)
-        newest = next((message for message in recent if fits(message)), None)
+        newest = next((message for message in recent if wanted.fits(message)), None)
         if newest is None:
-            raise AgentgError(code, f"None of the last {SNAPSHOT_SIZE} messages {wanted}")
+            raise AgentgError(wanted.error, f"None of the last {SNAPSHOT_SIZE} messages {wanted.when_newest}")
         return newest
 
     message = await client.get_messages(peer, ids=message_id)
     if message is None:
         raise AgentgError("message_not_found", f"Message {message_id} does not exist in this chat")
-    if not fits(message):
-        raise AgentgError(code, f"Message {message_id} {unfit}")
+    if wanted.when_named is not None and not wanted.fits(message):
+        raise AgentgError(wanted.error, f"Message {message_id} {wanted.when_named}")
     return message
 
 
@@ -232,3 +240,7 @@ def _takes_a_reaction_of_others(message: Message) -> bool:
 
 def _has_poll(message: Message) -> bool:
     return isinstance(message.media, types.MessageMediaPoll)
+
+
+WITH_POLL = Wanted(_has_poll, "no_poll", when_newest="has a poll", when_named="has no poll")
+REACTABLE = Wanted(_takes_a_reaction_of_others, "no_message", when_newest="comes from another participant")

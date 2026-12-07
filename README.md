@@ -220,13 +220,13 @@ agentg creates them with mode 0600 in directories with mode 0700. A session file
 
 ### Log
 
-Every command appends to `~/.local/state/agentg/agentg.log` (under `$XDG_STATE_HOME` when it is set), one `key=value` line per event: the command with its exit code and duration, the wait for the account lock, the connection, each update from the chat, fallback polls, how each wait ended, scenario steps and errors. The command line keeps the sent and expected texts, and each collected message is logged with its text. Login codes and the api_hash are masked. A command line that agentg rejects is logged by its subcommand alone, since a mistyped option could carry a secret; `AGENTG_LOG=debug` logs it whole and adds Telethon's own messages. When the file grows past 10 MB, the next command moves it to `agentg.log.1`.
+Every command appends to `~/.local/state/agentg/agentg.log` (under `$XDG_STATE_HOME` when it is set), one `key=value` line per event: the command with its exit code and duration, the wait for the account lock, the connection, each update from the chat, fallback polls, how each wait ended, scenario steps and errors, with the traceback of an error agentg did not foresee. The command line keeps the sent and expected texts, and each collected message is logged with its text. Login codes and the api_hash are masked. A command line that agentg rejects is logged by its subcommand alone, since a mistyped option could carry a secret; `AGENTG_LOG=debug` logs it whole and adds Telethon's own messages. When the file grows past 10 MB, the next command moves it to `agentg.log.1`.
 
 ### One session, one client
 
 Telegram revokes a session that two clients use at the same time (`AUTH_KEY_DUPLICATED`), which logs the account out. agentg guards against it in two ways:
 
-- Each call holds an exclusive lock on its account and records in the lock file its pid, its command line and when it expects to finish: its `--timeout` plus 30 seconds, which for `download` is five and a half minutes by default, the timeouts and pauses of all the steps together plus 30 seconds for `run`, 30 seconds for any other call that collects no reaction, or ten minutes plus 30 seconds for `login`, which may wait for a QR scan or a typed code. A call for the same account waits until then. A scenario with several accounts takes their locks together: while one of them is busy it holds none, and its time counts from the moment it has them all. If the holder runs past that time, the waiting call fails with exit code 6 and names the holder. The kernel releases the lock when a process dies, and a record left by a dead process is ignored.
+- Each call holds an exclusive lock on its account and records in the lock file its pid, its command line and when it expects to finish: its `--timeout` plus 30 seconds, which for `download` is five and a half minutes by default, for `run` the timeouts and pauses of all the steps together, each step that is not a pause or a download 5 seconds more for its last read of the chat, plus 30 seconds, 30 seconds for any other call that collects no reaction, or ten minutes plus 30 seconds for `login`, which may wait for a QR scan or a typed code. A call for the same account waits until then. A scenario with several accounts takes their locks together: while one of them is busy it holds none, and its time counts from the moment it has them all. If the holder runs past that time, the waiting call fails with exit code 6 and names the holder. The kernel releases the lock when a process dies, and a record left by a dead process is ignored.
 - A session records the machine it was created on. agentg refuses a session file copied to another machine, and `agentg account remove` deletes such a copy without logging out, so the original keeps working.
 
 Log in separately on each machine instead of copying sessions.
@@ -242,7 +242,7 @@ uv run ruff check src tests
 uv run ruff format src tests
 ```
 
-`uv tool install --editable .` puts the checkout on `PATH` as `agentg`. [AGENTS.md](AGENTS.md) holds the rules for coding agents that work on agentg: what counts as a breaking change and how a release is made.
+`uv tool install --editable .` puts the checkout on `PATH` as `agentg`. [docs/architecture.md](docs/architecture.md) explains how agentg is built: the modules, the path of a command and how it decides what a bot did after an action. [AGENTS.md](AGENTS.md) holds the rules for coding agents that work on agentg: what counts as a breaking change and how a release is made.
 
 ## License
 

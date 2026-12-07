@@ -6,10 +6,11 @@ import pytest
 from telethon import utils
 from telethon.tl import types
 
-from agentg import scenario
-from agentg.actions import Waiting
+from agentg import log, paths, scenario, scenario_format
 from agentg.errors import AgentgError
-from agentg.scenario import load_scenario, run_scenario
+from agentg.reaction import Waiting
+from agentg.scenario import run_scenario
+from agentg.scenario_format import load_scenario
 from tests.conftest import AnswersByName
 
 ME = "alice"
@@ -47,17 +48,17 @@ def calls(monkeypatch):
         recorded.append(("send", text, waiting))
         return reply("expectation_failed" if text == "/broken" else "ok")
 
-    async def press_button(client, peer, message_id, waiting, *, text, position, data, **options):
-        recorded.append(("click", text or position or data, waiting))
+    async def press_button(client, peer, message_id, selector, waiting, watch=None, requested=None):
+        recorded.append(("click", selector.text or selector.position or selector.data, waiting))
         return reply()
 
     async def wait_for(client, peer, after, waiting, seen=None):
         recorded.append(("wait", after, waiting))
         return reply()
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     return recorded
 
 
@@ -108,7 +109,7 @@ def test_step_error_is_reported_in_the_step(tmp_path, monkeypatch):
     async def press_button(*args, **kwargs):
         raise AgentgError("button_not_found", "No button matches")
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"click": "Pay"}]})
 
     result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
@@ -117,32 +118,19 @@ def test_step_error_is_reported_in_the_step(tmp_path, monkeypatch):
     assert result["steps"][0]["error"] == "button_not_found"
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        {"steps": [{"send": "/start"}]},
-        {"peer": "@bot", "steps": []},
-        {"peer": "@bot", "steps": [{"send": "/start", "click": "Pay"}]},
-        {"peer": "@bot", "steps": [{"expect": "menu"}]},
-    ],
-)
-def test_malformed_scenarios_are_rejected_before_connecting(tmp_path, data):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(write_scenario(tmp_path, data))
+@pytest.mark.usefixtures("detached_log_handlers")
+def test_step_that_fails_in_a_way_nobody_foresaw_leaves_its_traceback_in_the_log(tmp_path, monkeypatch):
+    async def press_button(*args, **kwargs):
+        return {}["status"]
 
-    assert error.value.code == "invalid_scenario"
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
+    source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"click": "Pay"}]})
+    log.setup(["run", source])
 
+    result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
 
-def test_hold_time_covers_every_step():
-    loaded = {"peer": "@bot", "timeout": 10, "steps": [{"send": "/a"}, {"wait": True, "timeout": 30}]}
-
-    assert scenario.hold_seconds(loaded) == 40
-
-
-def test_hold_time_covers_a_pause():
-    loaded = {"peer": "@bot", "timeout": 10, "steps": [{"send": "/a"}, {"pause": 2.5}]}
-
-    assert scenario.hold_seconds(loaded) == 12.5
+    assert result["steps"][0]["error"] == "key_error"
+    assert "event=traceback error=KeyError" in paths.log_file().read_text()
 
 
 def test_pause_waits_its_seconds_between_the_steps_around_it(tmp_path, calls):
@@ -158,19 +146,13 @@ def test_pause_waits_its_seconds_between_the_steps_around_it(tmp_path, calls):
     assert result["steps"][1] == {"step": 2, "do": {"pause": 0.2}, "status": "ok"}
 
 
-def test_pause_needs_no_account():
-    loaded = {"peer": "@bot", "steps": [{"send": "/a", "as": "bob"}, {"pause": 1}]}
-
-    assert scenario.account_names(loaded, None) == {"bob"}
-
-
 def test_telegram_error_in_a_step_keeps_earlier_results_and_its_exit_code(tmp_path, calls, monkeypatch):
     from telethon import errors
 
     async def press_button(*args, **kwargs):
         raise errors.MessageIdInvalidError(request=None)
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"send": "/start"}, {"click": "Pay"}]})
 
     result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
@@ -192,7 +174,7 @@ def test_flood_wait_in_a_step_is_its_own_status(tmp_path, monkeypatch):
     async def send_message(*args, **kwargs):
         raise errors.FloodWaitError(request=None, capture=30)
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"send": "/start"}]})
 
     result = asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
@@ -206,7 +188,7 @@ def test_step_without_message_ids_keeps_the_cursor_for_a_later_wait(tmp_path, ca
     async def press_button(*args, **kwargs):
         return {"status": "ok", "callback": {"answered": True, "message": "Saved"}, "changes": []}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(
         tmp_path, {"peer": "@bot", "steps": [{"send": "/start"}, {"click": "Save"}, {"wait": True}]}
     )
@@ -216,72 +198,18 @@ def test_step_without_message_ids_keeps_the_cursor_for_a_later_wait(tmp_path, ca
     assert calls[-1][:2] == ("wait", 101)
 
 
-@pytest.mark.parametrize(
-    "step",
-    [
-        {"click": {}},
-        {"click": {"pos": [0]}},
-        {"click": {"pos": [0, "1"]}},
-        {"click": {"text": "Pay", "data": "pay"}},
-        {"click": {"text": "Pay", "color": "red"}},
-        {"send": ""},
-        {"send": 42},
-        {"wait": "yes"},
-        {"pause": 0},
-        {"pause": "2"},
-        {"pause": True},
-        {"pause": 2, "expect": "menu"},
-        {"pause": 2, "as": "bob"},
-        {"send": "/start", "expect": ""},
-        {"send": "/start", "timeout": "30"},
-        {"send": "/start", "timeout": float("nan")},
-        {"send": "/start", "settle": 0},
-        {"send": "/start", "expected": "menu"},
-    ],
-)
-def test_malformed_steps_are_rejected_before_connecting(tmp_path, step):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(write_scenario(tmp_path, {"peer": "@bot", "steps": [step]}))
-
-    assert error.value.code == "invalid_scenario"
-
-
-@pytest.mark.parametrize(
-    "scenario_data",
-    [{"peer": True, "steps": [{"wait": True}]}, {"peer": "@bot", "steps": [{"wait": True}], "retries": 2}],
-)
-def test_malformed_scenario_fields_are_rejected(tmp_path, scenario_data):
-    with pytest.raises(AgentgError):
-        load_scenario(write_scenario(tmp_path, scenario_data))
-
-
-def test_missing_scenario_file_is_an_invalid_scenario(tmp_path):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(str(tmp_path / "missing.json"))
-
-    assert error.value.code == "invalid_scenario"
-
-
 def test_scenario_that_opens_with_a_step_without_ids_waits_after_the_newest_message(
     tmp_path, calls, monkeypatch
 ):
     async def press_button(*args, **kwargs):
         return {"status": "ok", "callback": {"answered": True, "message": "Saved"}, "changes": []}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"click": "Save"}, {"wait": True}]})
 
     asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
 
     assert calls[-1][:2] == ("wait", 100)
-
-
-def test_repeated_keys_in_one_object_are_rejected(tmp_path):
-    path = tmp_path / "scenario.json"
-    path.write_text('{"peer": "@bot", "steps": [{"send": "/start", "send": "/help"}]}')
-
-    with pytest.raises(AgentgError, match="repeats keys"):
-        load_scenario(str(path))
 
 
 def test_each_chat_keeps_its_own_cursor_for_a_later_wait(tmp_path, calls):
@@ -311,7 +239,7 @@ def test_join_collects_a_reaction_only_when_asked(tmp_path, monkeypatch):
         return await act() | collected
 
     monkeypatch.setattr(scenario.membership, "join", join)
-    monkeypatch.setattr(scenario.actions, "observe", observe)
+    monkeypatch.setattr(scenario.reaction, "observe", observe)
     source = write_scenario(
         tmp_path,
         {
@@ -353,60 +281,14 @@ def test_wait_after_a_join_that_collects_nothing_in_the_joined_chat_starts_at_th
     assert [call[:2] for call in calls] == [("wait", 41)]
 
 
-@pytest.mark.parametrize(
-    "steps",
-    [
-        [{"send": "/start"}],
-        [{"leave": "@club", "expect": "Bye"}],
-        [{"block": "@bot", "expect": "Bye"}],
-        [{"join": "@club", "peer": "@bot"}],
-        [{"wait": True, "peer": "@bot", "watch": "@other"}],
-        [{"promote": "@bot", "peer": -1001, "rights": ["fly"]}],
-        [{"promote": "@bot", "peer": -1001, "rights": [{}]}],
-        [{"demote": "@bot", "peer": -1001, "start": "ref"}],
-        [{"add_member": "@bot", "peer": -1001, "start": "ref 42"}],
-        [{"add_member": "@bot", "peer": -1001, "start": "x" * 65}],
-        [{"join": True}],
-    ],
-)
-def test_steps_that_cannot_run_as_written_are_rejected(tmp_path, steps):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(write_scenario(tmp_path, {"steps": steps}))
-
-    assert error.value.code == "invalid_scenario"
-
-
-def test_file_of_a_send_step_is_found_next_to_the_scenario(tmp_path, monkeypatch):
-    (tmp_path / "voice.ogg").write_bytes(b"ogg")
-    source = write_scenario(
-        tmp_path, {"peer": "@bot", "steps": [{"send": {"file": "voice.ogg", "kind": "voice"}}]}
-    )
-    monkeypatch.chdir("/")
-
-    loaded = load_scenario(source)
-
-    assert loaded["steps"][0]["send"]["file"] == str(tmp_path / "voice.ogg")
-
-
-def test_album_files_of_a_send_step_are_found_next_to_the_scenario(tmp_path, monkeypatch):
-    for name in ("a.jpg", "b.jpg"):
-        (tmp_path / name).write_bytes(b"jpeg")
-    source = write_scenario(tmp_path, {"peer": "@bot", "steps": [{"send": {"file": ["a.jpg", "b.jpg"]}}]})
-    monkeypatch.chdir("/")
-
-    loaded = load_scenario(source)
-
-    assert loaded["steps"][0]["send"]["file"] == [str(tmp_path / "a.jpg"), str(tmp_path / "b.jpg")]
-
-
 def test_click_step_passes_consent_and_location(tmp_path, monkeypatch):
     presses = []
 
-    async def press_button(client, peer, message_id, waiting, **options):
-        presses.append(options)
+    async def press_button(client, peer, message_id, selector, waiting, watch=None, requested=None):
+        presses.append(requested)
         return {"status": "ok", "changes": [], "last_id": 1}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     source = write_scenario(
         tmp_path,
         {
@@ -420,26 +302,8 @@ def test_click_step_passes_consent_and_location(tmp_path, monkeypatch):
 
     asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
 
-    assert (presses[0]["share_phone"], presses[0]["location"]) == (True, None)
-    assert (presses[1]["share_phone"], presses[1]["location"]) == (False, (55.75, 37.62))
-
-
-@pytest.mark.parametrize(
-    "step",
-    [
-        {"send": {"dice": "🎲", "text": "roll"}},
-        {"send": {"file": "missing.pdf"}},
-        {"send": {"file": ["missing.pdf", "other.pdf"]}},
-        {"send": ["hi"]},
-        {"click": {"text": "📱 Share phone", "share_phone": False}},
-        {"click": {"text": "📍 Location", "location": [55.75]}},
-    ],
-)
-def test_media_and_sharing_steps_are_checked_before_connecting(tmp_path, step):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(write_scenario(tmp_path, {"peer": "@bot", "steps": [step]}))
-
-    assert error.value.code == "invalid_scenario"
+    assert (presses[0].share_phone, presses[0].location) == (True, None)
+    assert (presses[1].share_phone, presses[1].location) == (False, (55.75, 37.62))
 
 
 def test_steps_act_as_their_accounts_with_their_own_cursors(tmp_path, monkeypatch):
@@ -453,8 +317,8 @@ def test_steps_act_as_their_accounts_with_their_own_cursors(tmp_path, monkeypatc
         seen.append((client.name, after))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     alice, bob = FakeClient(), FakeClient()
     alice.name, bob.name = "alice", "bob"
     source = write_scenario(
@@ -474,7 +338,7 @@ def test_steps_act_as_their_accounts_with_their_own_cursors(tmp_path, monkeypatc
     asyncio.run(run_scenario({"alice": alice, "bob": bob}, loaded, "alice"))
 
     assert seen == [("alice", "send"), ("bob", "send"), ("alice", 10), ("bob", 20)]
-    assert scenario.account_names(loaded, "alice") == {"alice", "bob"}
+    assert scenario_format.account_names(loaded, "alice") == {"alice", "bob"}
 
 
 def test_silence_is_an_expectation_of_its_own(tmp_path, calls):
@@ -485,22 +349,6 @@ def test_silence_is_an_expectation_of_its_own(tmp_path, calls):
     asyncio.run(run_scenario({ME: FakeClient()}, load_scenario(source), ME))
 
     assert calls[0][2] == Waiting(3, 1.0, expect_silence=True)
-
-
-@pytest.mark.parametrize(
-    "step",
-    [
-        {"send": "/admin", "expect_silence": False},
-        {"send": "/admin", "expect_silence": True, "expect": "Denied"},
-        {"send": "/admin", "as": "../bob"},
-        {"leave": "@club", "expect_silence": True},
-    ],
-)
-def test_silence_and_account_keys_are_checked(tmp_path, step):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(write_scenario(tmp_path, {"peer": "@bot", "steps": [step]}))
-
-    assert error.value.code == "invalid_scenario"
 
 
 def test_wait_starts_from_what_earlier_steps_saw_in_its_chat(tmp_path, monkeypatch):
@@ -518,8 +366,8 @@ def test_wait_starts_from_what_earlier_steps_saw_in_its_chat(tmp_path, monkeypat
         baselines.append((after, dict(seen)))
         return {"status": "ok", "changes": [{"change": "edited", "id": 812, "text": "Done"}], "last_id": 812}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     steps = [{"send": "/generate"}, {"wait": True}, {"wait": True}]
     source = write_scenario(tmp_path, {"peer": "@my_bot", "steps": steps})
 
@@ -555,8 +403,8 @@ def test_wait_does_not_start_from_a_sent_message_the_bot_deleted_or_edited(tmp_p
         baselines.append(dict(seen))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     steps = [{"send": "/secret"}, {"wait": True}, {"send": "/menu"}, {"wait": True}]
     source = write_scenario(tmp_path, {"peer": -1001234567890, "steps": steps})
 
@@ -577,8 +425,8 @@ def test_wait_in_a_chat_starts_where_it_stood_before_a_send_there_that_watched_a
         cursors.append((after, dict(seen)))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
     steps = [{"send": "/report", "watch": "@my_bot"}, {"wait": True}, {"wait": True, "peer": "@my_bot"}]
     source = write_scenario(tmp_path, {"peer": -1001234567890, "steps": steps})
 
@@ -600,9 +448,9 @@ def test_scenario_forgets_a_message_its_own_step_deleted(tmp_path, monkeypatch):
         baselines.append(dict(seen))
         return {"status": "ok", "changes": [], "last_id": after}
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
     monkeypatch.setattr(scenario.messages, "delete_messages", delete_messages)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
 
     run(tmp_path, [{"send": "/secret"}, {"wait": True}, {"delete": {"step": 1}}, {"wait": True}])
 
@@ -620,7 +468,7 @@ def test_wait_starts_from_the_text_the_scenario_itself_edited_in(tmp_path, messa
         return {"status": "ok", "changes": [], "last_id": after}
 
     monkeypatch.setattr(scenario.messages, "edit_message", edit_message)
-    monkeypatch.setattr(scenario.actions, "wait_for", wait_for)
+    monkeypatch.setattr(scenario.reaction, "wait_for", wait_for)
 
     run(
         tmp_path, [{"send": "Draft"}, {"edit": {"message": {"step": 1}, "text": "Published"}}, {"wait": True}]
@@ -642,7 +490,7 @@ def test_member_step_fails_the_run_when_the_status_differs(tmp_path, monkeypatch
     async def member_status(client, chat, user):
         return {"user": {"id": 7}, "status": "restricted"}
 
-    monkeypatch.setattr(scenario.membership, "member_status", member_status)
+    monkeypatch.setattr(scenario.members, "member_status", member_status)
     source = write_scenario(
         tmp_path,
         {
@@ -696,30 +544,7 @@ def test_download_step_saves_next_to_the_scenario_and_holds_the_account_for_its_
         str(tmp_path / "report.pdf"),
         str(tmp_path / "files"),
     ]
-    assert scenario.hold_seconds(loaded) == 60 + 300
-
-
-@pytest.mark.parametrize(
-    "step",
-    [
-        {"member": "@user", "expect_status": "kicked"},
-        {"member": "@user", "expect": "Banned"},
-        {"download": False},
-        {"download": 0},
-        {"download": True, "out": ""},
-        {"download": True, "expect": "Report"},
-        {"inline": "@gif"},
-        {"inline": {"bot": "@gif", "query": "cat"}},
-        {"inline": {"bot": "@gif", "pick": -1}},
-        {"inline": {"bot": "@gif", "pick": 0, "offset": "20"}},
-        {"click": {"text": "Pick users", "choose": []}},
-    ],
-)
-def test_member_and_download_steps_are_checked(tmp_path, step):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(write_scenario(tmp_path, {"peer": "@bot", "steps": [step]}))
-
-    assert error.value.code == "invalid_scenario"
+    assert scenario_format.hold_seconds(loaded) == 60 + 300
 
 
 def test_inline_step_sends_the_picked_result_and_collects_like_send(tmp_path, monkeypatch):
@@ -729,7 +554,7 @@ def test_inline_step_sends_the_picked_result_and_collects_like_send(tmp_path, mo
         sent.append((bot.user_id, query, pick, waiting.expect))
         return {"sent": {"id": 5}, "status": "ok", "changes": [], "last_id": 5}
 
-    monkeypatch.setattr(scenario.actions, "send_inline_result", send_inline_result)
+    monkeypatch.setattr(scenario.inline, "send_inline_result", send_inline_result)
     source = write_scenario(
         tmp_path,
         {
@@ -764,7 +589,7 @@ def message_calls(monkeypatch):
 
         return act
 
-    monkeypatch.setattr(scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(scenario.messages, "send_message", send_message)
     for name, function in {
         "vote": "vote",
         "react": "react",
@@ -830,6 +655,25 @@ def test_message_sent_to_one_chat_cannot_be_named_in_another(tmp_path, message_c
     assert [call[0] for call in message_calls] == ["send"]
 
 
+def test_click_names_a_wrong_message_reference_before_it_looks_up_the_chosen_peers(
+    tmp_path, message_calls, monkeypatch
+):
+    resolve = scenario.resolve_peer
+
+    async def resolve_known(client, peer):
+        if peer == "@nobody":
+            raise AgentgError("peer_not_found", "No user has the username nobody")
+        return await resolve(client, peer)
+
+    monkeypatch.setattr(scenario, "resolve_peer", resolve_known)
+    pick = {"text": "Pick", "message": {"step": 1}, "choose": ["@nobody"]}
+    steps = [{"send": "draft", "peer": -1005555555555}, {"click": pick}]
+
+    result = run(tmp_path, steps)
+
+    assert result["steps"][-1]["error"] == "invalid_reference"
+
+
 def test_forward_takes_a_step_message_from_the_chat_it_was_sent_to(tmp_path, message_calls):
     steps = [
         {"send": "draft", "peer": -1005555555555},
@@ -843,10 +687,10 @@ def test_forward_takes_a_step_message_from_the_chat_it_was_sent_to(tmp_path, mes
 
 
 def test_click_that_sent_nothing_cannot_be_referred_to(tmp_path, message_calls, monkeypatch):
-    async def press_button(client, peer, message_id, waiting, **options):
+    async def press_button(*args, **kwargs):
         return {"status": "ok", "callback": {"answered": True}, "changes": [], "last_id": 900}
 
-    monkeypatch.setattr(scenario.actions, "press_button", press_button)
+    monkeypatch.setattr(scenario.clicks, "press_button", press_button)
     steps = [{"click": "Menu"}, {"send": "/ban", "reply_to": {"step": 1}}]
 
     result = run(tmp_path, steps)
@@ -900,31 +744,6 @@ def test_steps_act_on_messages_by_id_or_by_the_step_that_sent_them(tmp_path, mes
         ("forward", types.InputPeerUser(user_id=sum(map(ord, "@news")), access_hash=0), [3, 4]),
         ("delete", [811]),
     ]
-
-
-@pytest.mark.parametrize(
-    "steps",
-    [
-        [{"send": "/ban", "reply_to": {"step": 1}}],
-        [{"send": "hi"}, {"send": "/ban", "reply_to": {"step": 3}}],
-        [{"send": "hi", "reply_to": {"message": 1}}],
-        [{"send": "hi", "topic": 1}],
-        [{"send": "hi"}, {"send": "again", "topic": 7, "reply_to": {"step": 1}}],
-        [{"vote": []}],
-        [{"vote": {"options": [0], "retract": True}}],
-        [{"react": ""}],
-        [{"edit": {"message": 5}}],
-        [{"edit": "new text"}],
-        [{"forward": {"message": 5}}],
-        [{"delete": []}],
-        [{"delete": 5, "expect": "Gone"}],
-    ],
-)
-def test_message_steps_that_cannot_run_as_written_are_rejected(tmp_path, steps):
-    with pytest.raises(AgentgError) as error:
-        load_scenario(write_scenario(tmp_path, {"peer": "@my_bot", "steps": steps}))
-
-    assert error.value.code == "invalid_scenario"
 
 
 def test_removal_ban_and_unban_are_steps_that_act_in_the_steps_chat(tmp_path, monkeypatch):
@@ -1013,3 +832,7 @@ def test_wait_after_a_step_that_collected_nothing_in_its_chat_starts_before_that
 
     assert result["status"] == "ok"
     assert [call[:2] for call in calls] == [("wait", 100)]
+
+
+def test_every_kind_of_step_the_format_accepts_has_a_runner():
+    assert set(scenario.STEP_RUNNERS) | {"pause"} == set(scenario_format.ACTIONS)

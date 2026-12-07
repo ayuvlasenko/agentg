@@ -11,6 +11,10 @@ EXIT_NO_REACTION = 4
 EXIT_FLOOD_WAIT = 5
 EXIT_ACCOUNT_BUSY = 6
 EXIT_EXPECTATION_FAILED = 7
+STATUS_EXIT_CODES = {
+    "no_reaction": EXIT_NO_REACTION,
+    "expectation_failed": EXIT_EXPECTATION_FAILED,
+}
 
 RPC_ERROR_CODES = {error_class: code for code, error_class in rpc_errors_dict.items()} | {
     error_class: re.sub(r"_?\(\\d\+\)", "", pattern) for pattern, error_class in rpc_errors_re
@@ -24,7 +28,7 @@ REVOKED_SESSION_ERRORS = (
 )
 
 
-def option(name: str) -> str:
+def option_name(name: str) -> str:
     return f'--{name.replace("_", "-")} ("{name}" in a scenario)'
 
 
@@ -77,6 +81,10 @@ def describe_error(error: Exception) -> tuple[dict, int]:
             return {key: value for key, value in payload.items() if value is not None}, EXIT_FLOOD_WAIT
         return {"error": code, "message": str(error)}, EXIT_ERROR
     return {"error": snake_case(type(error).__name__), "message": str(error)}, EXIT_ERROR
+
+
+def foreseen(error: Exception) -> bool:
+    return isinstance(error, AgentgError | errors.RPCError | errors.AuthKeyNotFound)
 
 
 def with_details(error: Exception, **details) -> AgentgError:

@@ -165,6 +165,12 @@ class ChatSignals:
             for handler in (self.on_message, self.on_edit, self.on_delete, self.on_typing, self.on_reactions):
                 self._client.remove_event_handler(handler)
 
+    def __enter__(self) -> "ChatSignals":
+        return self
+
+    def __exit__(self, *raised) -> None:
+        self.close()
+
     async def on_message(self, event) -> None:
         pts = _pts(event)
         log.note("update", kind="new", id=event.message.id, out=bool(event.out), pts=pts)
@@ -221,6 +227,9 @@ class ChatSignals:
         if toast:
             self.toasts.append(toast)
         self._changed.set()
+
+    def expect_answer(self) -> None:
+        self.answer_pending = True
 
     def answer_came(self) -> None:
         self.answer_pending = False
@@ -303,7 +312,7 @@ class Collection:
         self._early: list[Told] = []
         self._early_deletions: Deleted = {}
         self._refresh_from = 0
-        self._first_own: int | None = None
+        self._first_sent: int | None = None
 
     def ordered(self) -> list[dict]:
         return [self.changes[key] for key in sorted(self.changes)]
@@ -332,8 +341,9 @@ class Collection:
             held.own = held.in_this_chat = True
             if not held.gone:
                 held.content = content
-        first_so_far = [] if self._first_own is None else [self._first_own]
-        self._first_own = min([*own, *first_so_far], default=None)
+        sent = [message_id for message_id in own if message_id > self.snapshot.last_id]
+        first_so_far = [] if self._first_sent is None else [self._first_sent]
+        self._first_sent = min([*sent, *first_so_far], default=None)
 
     def forget_what_changed_before(
         self, messages: list[Told], deleted: Deleted, reacted: Iterable[Reacted] = ()
@@ -380,10 +390,12 @@ class Collection:
         held = self._of(message.id)
         held.told_of = held.in_this_chat = True
 
+        if self._sent_or_later(message.id):
+            pts = None
         counted = _counted_already(self.snapshot.standing, pts)
         if counted and self._past_the_cursor(message.id):
             return False
-        if counted or (message.edit_date is None and self._below_ours(message.id)):
+        if counted or (message.edit_date is None and self._below_the_sent(message.id)):
             self._unsure_of(message.id)
             return False
         if not self.read_to_the_end and message.id > self.read_through:
@@ -401,6 +413,8 @@ class Collection:
         return self._record_reactions(previous, seen)
 
     def _told_of_a_deletion(self, message_id: int, pts: int | None) -> bool:
+        if self._sent_or_later(message_id):
+            pts = None
         if _counted_already(self.snapshot.standing, pts):
             self._unsure_of(message_id)
             return False
@@ -469,11 +483,14 @@ class Collection:
 
     def _kind(self, message_id: int) -> str:
         held = self._of(message_id)
-        seen_before = held.before_the_action or held.own or self._below_ours(message_id)
+        seen_before = held.before_the_action or held.own or self._below_the_sent(message_id)
         return "new" if message_id > self.snapshot.last_id and not seen_before else "edited"
 
-    def _below_ours(self, message_id: int) -> bool:
-        return self._first_own is not None and self.snapshot.last_id < message_id < self._first_own
+    def _below_the_sent(self, message_id: int) -> bool:
+        return self._first_sent is not None and self.snapshot.last_id < message_id < self._first_sent
+
+    def _sent_or_later(self, message_id: int) -> bool:
+        return self._first_sent is not None and message_id >= self._first_sent
 
     def _take(self, message: Message, told: bool = False) -> bool:
         held = self._of(message.id)

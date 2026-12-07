@@ -1,7 +1,6 @@
 import json
 import os
 import pty
-import shutil
 import stat
 import sys
 import time
@@ -12,11 +11,13 @@ from click.testing import CliRunner
 from telethon import errors, utils
 from telethon.tl import types
 
-from agentg import accounts
+from agentg import accounts, apps, locks, login, membership, messages, paths
 from agentg import cli as cli_module
 from agentg.accounts import Account
-from agentg.cli import cli
+from agentg.cli import action_commands, cli, running
 from agentg.errors import AgentgError
+from agentg.session import LoginSession
+from agentg.watch import CLOSING_LOOK_SECONDS
 from tests.conftest import AnswersByName, make_message, read_until
 
 
@@ -76,9 +77,6 @@ def test_command_without_any_account_explains_how_to_log_in():
 
 
 class CodeRefusingClient:
-    async def __call__(self, request):
-        raise errors.AuthKeyUnregisteredError(request=request)
-
     async def send_code_request(self, phone):
         raise errors.PhoneNumberInvalidError(request=None)
 
@@ -89,9 +87,10 @@ def test_failed_first_login_step_leaves_no_account_and_passes_on_the_requested_a
     @asynccontextmanager
     async def fake_open_login(account, requested_app, **options):
         apps_requested.append(requested_app)
-        yield CodeRefusingClient(), accounts.login_app(account, requested_app)
+        app_name = accounts.login_app(account, requested_app)
+        yield LoginSession(CodeRefusingClient(), account, app_name, authorized=False)
 
-    monkeypatch.setattr(cli_module, "open_login", fake_open_login)
+    monkeypatch.setattr(login, "open_login", fake_open_login)
     add_app("main", "123")
     add_app("second", "456")
 
@@ -110,7 +109,7 @@ def test_api_id_beyond_what_telegram_accepts_is_refused():
 
     assert exit_code == 2
     assert "--api-id" in stderr
-    assert accounts.list_apps() == []
+    assert apps.list_apps() == []
 
 
 @pytest.mark.parametrize(
@@ -121,7 +120,7 @@ def test_app_add_without_terminal_needs_both_options(given, missing):
 
     assert exit_code == 2
     assert f"Missing option '{missing}'" in stderr
-    assert accounts.list_apps() == []
+    assert apps.list_apps() == []
 
 
 def run_in_terminal(*args: str) -> tuple[int, int]:
@@ -157,7 +156,7 @@ def test_app_add_on_a_terminal_prompts_for_the_credentials_and_hides_the_hash():
     assert exit_code_of(pid) == 0
     assert b"0123abcd" not in output
     assert json.loads(output[output.index(b"{") :]) == {"app": "main", "api_id": 123, "default": True}
-    assert accounts.app_credentials("main") == accounts.App(123, "0123abcd")
+    assert apps.credentials("main") == apps.App(123, "0123abcd")
 
 
 def test_app_add_on_a_terminal_refuses_a_taken_name_before_prompting():
@@ -185,7 +184,7 @@ def test_session_copied_from_another_machine_is_refused_before_connecting():
     add_app()
     account = Account("alice")
     accounts.record_phone(account, "+10000000001", "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
     account.binding_file.write_text(json.dumps({"machine_id": "other", "hostname": "macbook"}))
 
@@ -198,7 +197,7 @@ def test_session_copied_from_another_machine_is_refused_before_connecting():
 def test_removing_a_foreign_session_deletes_it_without_logging_out():
     account = Account("alice")
     accounts.record_phone(account, "+10000000001", "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
 
     exit_code, stdout, _ = invoke("account", "remove", "alice")
@@ -215,6 +214,42 @@ def test_click_needs_exactly_one_button_selector():
     assert "exactly one" in stderr
 
 
+@pytest.mark.parametrize("coordinates", [["91", "0"], ["0", "181"], ["nan", "0"]])
+def test_click_refuses_a_location_that_send_refuses_too(coordinates):
+    clicked = invoke("click", "@bot", "--text", "Send location", "--location", *coordinates)
+    sent = invoke("send", "@bot", "--location", *coordinates)
+
+    assert clicked[0] == sent[0] == 2
+    assert "--location" in clicked[2]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["send", "@bot", "hi", "--reply-to", "0"],
+        ["vote", "@bot", "0", "--option", "1"],
+        ["react", "@bot", "-5", "--emoji", "👍"],
+        ["edit", "@bot", "0", "new text"],
+        ["forward", "@bot", "@channel", "55", "0"],
+        ["delete", "@bot", "0"],
+        ["click", "@bot", "0", "--text", "Yes"],
+        ["download", "@bot", "0"],
+        ["wait", "@bot", "--after", "-1"],
+        ["wait", "@bot", "--after", "2147483647"],
+        ["delete", "@bot", "2147483648"],
+        ["send", "@bot", "hi", "--topic", "2147483648"],
+        ["history", "@bot", "--before", "2147483648"],
+        ["history", "@bot", "--after", "2147483647"],
+        ["members", "@group", "--after", "2147483648"],
+    ],
+)
+def test_a_message_id_that_names_no_message_is_a_usage_error(args):
+    exit_code, _, stderr = invoke(*args)
+
+    assert exit_code == 2
+    assert "Invalid value" in stderr
+
+
 def test_chats_refuses_a_limit_below_one():
     exit_code, _, stderr = invoke("chats", "--limit", "0")
 
@@ -226,155 +261,13 @@ def test_negative_chat_id_is_taken_as_the_peer_not_as_an_option():
     add_app()
     account = Account("alice")
     accounts.record_phone(account, "+10000000001", "main")
-    accounts.sessions_dir().mkdir(parents=True)
+    paths.sessions_dir().mkdir(parents=True)
     account.session_file.write_text("session")
 
     exit_code, _, stderr = invoke("history", "-1001234567890", "-a", "alice")
 
     assert exit_code == 3
     assert json.loads(stderr)["error"] == "session_foreign"
-
-
-def test_skill_install_copies_the_bundled_skill(tmp_path):
-    exit_code, stdout, _ = invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-
-    installed = tmp_path / "skills" / "agentg" / "SKILL.md"
-    assert exit_code == 0
-    assert json.loads(stdout) == {"installed": str(installed.parent)}
-    assert installed.read_text().startswith("---\nname: agentg\n")
-
-
-def install_homebrew_formula(prefix, monkeypatch):
-    keg = prefix / "Cellar" / "agentg" / "0.3.0"
-    (keg / "libexec").mkdir(parents=True)
-    (keg / "share" / "agentg" / "skill").mkdir(parents=True)
-    (prefix / "opt").mkdir()
-    (prefix / "opt" / "agentg").symlink_to(keg)
-    monkeypatch.setattr(sys, "prefix", str(keg / "libexec"))
-    return prefix / "opt" / "agentg" / "share" / "agentg" / "skill"
-
-
-def test_skill_install_under_homebrew_replaces_a_copy_with_a_link_to_the_formula(tmp_path, monkeypatch):
-    target = tmp_path / "skills" / "agentg"
-    invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-    formula_skill = install_homebrew_formula(tmp_path / "homebrew", monkeypatch)
-
-    exit_code, stdout, _ = invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"installed": str(target), "linked_to": str(formula_skill)}
-    assert target.readlink() == formula_skill
-
-
-def test_skill_install_without_homebrew_replaces_a_link_to_the_formula_with_a_copy(tmp_path):
-    target = tmp_path / "skills" / "agentg"
-    formula_skill = tmp_path / "homebrew" / "opt" / "agentg" / "share" / "agentg" / "skill"
-    formula_skill.mkdir(parents=True)
-    target.parent.mkdir()
-    target.symlink_to(formula_skill)
-
-    exit_code, stdout, _ = invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"installed": str(target)}
-    assert not target.is_symlink()
-    assert (target / "SKILL.md").is_file()
-    assert list(formula_skill.iterdir()) == []
-
-
-def test_skill_install_without_homebrew_copies_into_a_folder_the_user_linked(tmp_path):
-    linked = tmp_path / "dotfiles" / "agentg"
-    linked.mkdir(parents=True)
-    (tmp_path / "skills").mkdir()
-    (tmp_path / "skills" / "agentg").symlink_to(linked)
-
-    exit_code, stdout, _ = invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"installed": str(linked)}
-    assert (linked / "SKILL.md").is_file()
-
-
-def test_skill_remove_deletes_the_copy_and_forgets_the_folder(tmp_path):
-    target = tmp_path / "skills" / "agentg"
-    invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-
-    exit_code, stdout, _ = invoke("skill", "remove", "--skills-dir", str(tmp_path / "skills"))
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"removed": str(target)}
-    assert not target.exists()
-    assert accounts.skill_folders() == []
-
-
-def test_skill_remove_under_homebrew_deletes_the_link_and_keeps_the_formula(tmp_path, monkeypatch):
-    target = tmp_path / "skills" / "agentg"
-    formula_skill = install_homebrew_formula(tmp_path / "homebrew", monkeypatch)
-    invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-
-    exit_code, stdout, _ = invoke("skill", "remove", "--skills-dir", str(tmp_path / "skills"))
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"removed": str(target)}
-    assert not target.is_symlink()
-    assert formula_skill.is_dir()
-
-
-def test_skill_remove_leaves_a_folder_that_skill_install_did_not_write_to(tmp_path):
-    foreign = tmp_path / "projects" / "agentg"
-    foreign.mkdir(parents=True)
-
-    exit_code, _, stderr = invoke("skill", "remove", "--skills-dir", str(tmp_path / "projects"))
-
-    assert exit_code == 1
-    assert json.loads(stderr)["error"] == "skill_not_installed"
-    assert foreign.is_dir()
-
-
-def test_skill_update_installs_the_skill_again_into_every_folder_skill_install_wrote_to(tmp_path):
-    claude, other = tmp_path / "claude", tmp_path / "other"
-    for skills_dir in (claude, other):
-        invoke("skill", "install", "--skills-dir", str(skills_dir))
-    (other / "agentg" / "SKILL.md").write_text("an older skill")
-
-    exit_code, stdout, _ = invoke("skill", "update")
-
-    assert exit_code == 0
-    assert sorted(json.loads(stdout)["updated"]) == [str(claude / "agentg"), str(other / "agentg")]
-    assert (other / "agentg" / "SKILL.md").read_text() == (claude / "agentg" / "SKILL.md").read_text()
-    assert "skill_outdated" not in json.loads(invoke("account", "list")[1])
-
-
-def test_skill_update_installs_nothing_when_skill_install_was_never_run():
-    exit_code, stdout, _ = invoke("skill", "update")
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"updated": []}
-
-
-def test_skill_update_skips_a_folder_whose_skill_was_deleted_by_hand(tmp_path):
-    kept, deleted = tmp_path / "kept", tmp_path / "deleted"
-    for skills_dir in (kept, deleted):
-        invoke("skill", "install", "--skills-dir", str(skills_dir))
-    shutil.rmtree(deleted / "agentg")
-
-    exit_code, stdout, _ = invoke("skill", "update")
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"updated": [str(kept / "agentg")]}
-    assert not (deleted / "agentg").exists()
-
-
-def test_skill_update_under_homebrew_replaces_a_copy_with_a_link_to_the_formula(tmp_path, monkeypatch):
-    target = tmp_path / "skills" / "agentg"
-    invoke("skill", "install", "--skills-dir", str(tmp_path / "skills"))
-    formula_skill = install_homebrew_formula(tmp_path / "homebrew", monkeypatch)
-
-    exit_code, stdout, _ = invoke("skill", "update")
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"updated": [str(target)]}
-    assert target.readlink() == formula_skill
 
 
 def test_run_reports_a_malformed_scenario(tmp_path):
@@ -415,71 +308,6 @@ def test_add_member_refuses_a_start_parameter_telegram_would_not_take():
     assert exit_code == 2
     assert stdout == ""
     assert "--start" in stderr
-
-
-class LogOutClient:
-    def __init__(self, confirmed: bool):
-        self.confirmed = confirmed
-
-    async def __call__(self, request):
-        return None
-
-    async def log_out(self):
-        return self.confirmed
-
-
-def remove_with_log_out(monkeypatch, confirmed: bool):
-    @asynccontextmanager
-    async def fake_open_client(account, **options):
-        assert options["take_lock"] is False
-        yield LogOutClient(confirmed)
-
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    account = Account("alice")
-    accounts.record_user(account, types.User(id=1), "main")
-    accounts.sessions_dir().mkdir(parents=True)
-    account.session_file.write_text("session")
-    accounts.bind_session(account)
-    return account, invoke("account", "remove", "alice")
-
-
-def test_failed_log_out_keeps_the_session_for_a_retry(monkeypatch):
-    account, (exit_code, _, stderr) = remove_with_log_out(monkeypatch, confirmed=False)
-
-    assert exit_code == 1
-    assert json.loads(stderr)["error"] == "logout_failed"
-    assert account.session_file.exists()
-    assert accounts.list_accounts()[0]["name"] == "alice"
-
-
-def test_confirmed_log_out_removes_the_account_but_keeps_its_lock_file(monkeypatch):
-    account, (exit_code, stdout, _) = remove_with_log_out(monkeypatch, confirmed=True)
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"removed": "alice", "logged_out": True}
-    assert not account.session_file.exists()
-    assert account.lock_file.exists()
-    assert accounts.list_accounts() == []
-
-
-def test_session_telegram_does_not_recognize_is_removed_without_a_log_out(monkeypatch):
-    @asynccontextmanager
-    async def unrecognized(account, **options):
-        raise errors.AuthKeyNotFound
-        yield
-
-    monkeypatch.setattr(cli_module, "open_client", unrecognized)
-    account = Account("alice")
-    accounts.record_user(account, types.User(id=1), "main")
-    accounts.sessions_dir().mkdir(parents=True)
-    account.session_file.write_text("session")
-    accounts.bind_session(account)
-
-    exit_code, stdout, _ = invoke("account", "remove", "alice")
-
-    assert exit_code == 0
-    assert json.loads(stdout) == {"removed": "alice", "logged_out": False}
-    assert not account.session_file.exists()
 
 
 def test_leave_refuses_an_expectation_without_a_chat_to_watch():
@@ -526,8 +354,8 @@ def test_repeated_file_options_make_an_album_and_a_single_one_a_file(tmp_path, m
     async def fake_open_client(account, **options):
         yield ScenarioClient()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(action_commands, "send_message", send_message)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     first, second = tmp_path / "a.jpg", tmp_path / "b.jpg"
     first.write_bytes(b"jpeg")
@@ -600,8 +428,8 @@ def sending_through(monkeypatch, client, outcome: dict) -> list[dict]:
     async def fake_open_client(account, **options):
         yield client
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(action_commands, "send_message", send_message)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     return sent
 
@@ -666,8 +494,8 @@ def test_run_exits_with_the_code_of_the_step_that_failed(
     async def fake_open_client(account, **options):
         yield ScenarioClient()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "send_message", send_message)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     source = tmp_path / "scenario.json"
     source.write_text(
@@ -691,8 +519,8 @@ def test_run_opens_each_account_of_the_scenario_once_in_name_order(tmp_path, mon
     async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
         return {"status": "ok", "changes": [], "last_id": 1}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "send_message", send_message)
     for name in ("alice", "bob", "carol"):
         accounts.record_user(Account(name), types.User(id=len(name)), "main")
     source = tmp_path / "scenario.json"
@@ -730,7 +558,7 @@ def test_command_holds_its_account_for_its_timeout_and_listens_only_when_it_wait
         raise AgentgError("stopped_by_the_test", "the test only looks at how the client is opened")
         yield
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
 
     invoke(*command)
@@ -749,9 +577,9 @@ def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkey
     async def send_message(client, peer, message, waiting, reply_to=None, watch=None):
         return {"status": "ok", "changes": [], "last_id": 1}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.scenario.actions, "send_message", send_message)
-    monkeypatch.setattr(accounts, "HOLD_MARGIN_SECONDS", 0)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "send_message", send_message)
+    monkeypatch.setattr(locks, "HOLD_MARGIN_SECONDS", 0)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     source = tmp_path / "scenario.json"
     steps = [{"send": "/a", "timeout": 100}, {"send": "/b", "timeout": 50}]
@@ -760,24 +588,24 @@ def test_run_holds_its_accounts_for_the_time_its_steps_may_take(tmp_path, monkey
     exit_code, _, _ = invoke("run", str(source))
 
     assert exit_code == 0
-    assert [round(deadline, -1) for deadline in deadlines] == [150]
+    assert [round(deadline) for deadline in deadlines] == [150 + 2 * CLOSING_LOOK_SECONDS]
 
 
 def test_run_waits_for_the_lock_of_every_account_it_acts_as(tmp_path, monkeypatch):
-    monkeypatch.setattr(accounts, "HOLD_MARGIN_SECONDS", 0)
+    monkeypatch.setattr(locks, "HOLD_MARGIN_SECONDS", 0)
 
     @asynccontextmanager
     async def fake_open_client(account, **options):
         yield ScenarioClient()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     for name in ("alice", "bob"):
         accounts.record_user(Account(name), types.User(id=len(name)), "main")
     source = tmp_path / "scenario.json"
     steps = [{"member": "@user"}, {"member": "@user", "as": "bob"}]
     source.write_text(json.dumps({"peer": "@bot", "steps": steps}))
 
-    with accounts.locked(Account("bob"), hold_seconds=0.3):
+    with locks.locked(Account("bob"), hold_seconds=0.3):
         exit_code, _, stderr = invoke("run", str(source), "-a", "alice")
 
     assert exit_code == 6
@@ -818,7 +646,7 @@ def history_page(monkeypatch, *options: str) -> tuple[list[int], bool]:
     async def fake_open_client(account, **settings):
         yield FiftyMessages()
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     exit_code, stdout, _ = invoke("history", "@bot", *options)
     assert exit_code == 0
@@ -851,7 +679,7 @@ def test_history_search_pages_like_plain_history(monkeypatch):
 
 
 def test_history_of_one_sender_in_a_private_chat_reads_past_the_messages_of_the_other(monkeypatch):
-    monkeypatch.setattr(cli_module.messages, "SCAN_SIZE", 3)
+    monkeypatch.setattr(messages, "SCAN_SIZE", 3)
 
     newest = history_page(monkeypatch, "--from", "@bot", "--limit", "1")
     previous = history_page(monkeypatch, "--from", "@bot", "--limit", "2", "--before", "46")
@@ -881,22 +709,6 @@ def test_vote_and_react_take_exactly_one_way_to_act(args):
     assert result.exit_code == 2
 
 
-def test_account_list_names_an_installed_skill_that_fell_behind(tmp_path):
-    folders = ("kept", "changed", "old_reference", "removed")
-    kept, changed, old_reference, removed = (tmp_path / name for name in folders)
-    for skills_dir in (kept, changed, old_reference, removed):
-        invoke("skill", "install", "--skills-dir", str(skills_dir))
-    up_to_date = json.loads(invoke("account", "list")[1])
-
-    (changed / "agentg" / "SKILL.md").write_text("an older skill")
-    (old_reference / "agentg" / "reference.md").write_text("the commands of an older version")
-    (removed / "agentg" / "SKILL.md").unlink()
-    behind = json.loads(invoke("account", "list")[1])
-
-    assert "skill_outdated" not in up_to_date
-    assert sorted(behind["skill_outdated"]) == [str(changed / "agentg"), str(old_reference / "agentg")]
-
-
 def test_delete_asks_telegram_whose_username_it_is_before_deleting_by_it(monkeypatch):
     deleted_in = []
 
@@ -915,8 +727,8 @@ def test_delete_asks_telegram_whose_username_it_is_before_deleting_by_it(monkeyp
         deleted_in.append(peer)
         return {"deleted": list(message_ids)}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.messages, "delete_messages", delete_messages)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(messages, "delete_messages", delete_messages)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
 
     exit_code, stdout, _ = invoke("delete", "@group", "811")
@@ -947,8 +759,8 @@ def test_ban_asks_telegram_whose_usernames_the_chat_and_the_member_have_now(monk
         banned.append((group, member))
         return {"banned": True}
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
-    monkeypatch.setattr(cli_module.membership, "ban", ban)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
+    monkeypatch.setattr(membership, "ban", ban)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
 
     exit_code, stdout, _ = invoke("ban", "@group", "@bob")

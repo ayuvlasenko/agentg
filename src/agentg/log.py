@@ -2,7 +2,9 @@ import json
 import logging
 import os
 import shlex
-from pathlib import Path
+import traceback
+
+from agentg.paths import log_file
 
 ROTATE_BYTES = 10 * 1024 * 1024
 SECRET_OPTIONS = ("--code", "--api-hash")
@@ -11,11 +13,6 @@ HIDDEN = "***"
 logger = logging.getLogger("agentg")
 _command: list[str] = []
 _revealed = [False]
-
-
-def log_file() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(base) / "agentg" / "agentg.log"
 
 
 class _CommandField(logging.Filter):
@@ -84,6 +81,10 @@ def command_line() -> str:
 
 def note(event: str, **fields) -> None:
     logger.info(_format(event, fields))
+
+
+def note_traceback(error: BaseException) -> None:
+    note("traceback", error=type(error).__name__, trace="".join(traceback.format_exception(error)))
 
 
 def _format(event: str, fields: dict) -> str:

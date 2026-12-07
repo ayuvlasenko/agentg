@@ -6,10 +6,9 @@ from pathlib import Path
 from click.testing import CliRunner
 from telethon.tl import types
 
-from agentg import accounts, downloads
-from agentg import cli as cli_module
+from agentg import accounts, downloads, paths
 from agentg.accounts import Account
-from agentg.cli import cli
+from agentg.cli import cli, running
 from tests.conftest import SENT_AT, AnswersByName, make_message
 from tests.test_serialize import LINK_PREVIEW
 
@@ -55,7 +54,7 @@ def downloading(monkeypatch, *args: str, seconds: float = 0):
     async def fake_open_client(account, **options):
         yield ChatWithFiles(seconds)
 
-    monkeypatch.setattr(cli_module, "open_client", fake_open_client)
+    monkeypatch.setattr(running, "open_client", fake_open_client)
     accounts.record_user(Account("alice"), types.User(id=1), "main")
     result = CliRunner().invoke(cli, ["download", "@bot", *args])
     return result.exit_code, result.stdout, result.stderr
@@ -66,7 +65,7 @@ def test_file_goes_to_the_downloads_folder_by_default(monkeypatch):
 
     payload = json.loads(stdout)
     assert exit_code == 0
-    assert payload["path"] == str(accounts.downloads_dir() / "report.pdf")
+    assert payload["path"] == str(paths.downloads_dir() / "report.pdf")
     assert payload["message_id"] == 5
     assert payload["media"] == {
         "type": "document",
