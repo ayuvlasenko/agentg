@@ -4,7 +4,7 @@ import pytest
 from telethon import errors
 from telethon.tl import functions, types
 
-from agentg import sandbox
+from agentg import chats
 from agentg.errors import AgentgError
 from tests.test_membership import FakeTelegram, channel
 
@@ -16,8 +16,8 @@ def created(channel_id: int) -> types.Updates:
 def test_created_chat_is_deleted_by_the_id_it_was_printed_with():
     telegram = FakeTelegram({functions.channels.CreateChannelRequest: created(77)})
 
-    chat = asyncio.run(sandbox.create_chat(telegram, "agentg test", "supergroup", []))["chat"]
-    deleted = asyncio.run(sandbox.delete_chat(telegram, types.InputPeerChannel(channel_id=77, access_hash=1)))
+    chat = asyncio.run(chats.create_chat(telegram, "agentg test", "supergroup", []))["chat"]
+    deleted = asyncio.run(chats.delete_chat(telegram, types.InputPeerChannel(channel_id=77, access_hash=1)))
 
     assert chat["id"] == deleted["deleted"] == -1000000000077
     assert isinstance(telegram.requests[-1], functions.channels.DeleteChannelRequest)
@@ -26,9 +26,9 @@ def test_created_chat_is_deleted_by_the_id_it_was_printed_with():
 def test_basic_group_is_deleted_and_a_private_chat_is_not_a_chat_to_delete():
     telegram = FakeTelegram()
 
-    deleted = asyncio.run(sandbox.delete_chat(telegram, types.InputPeerChat(chat_id=55)))
+    deleted = asyncio.run(chats.delete_chat(telegram, types.InputPeerChat(chat_id=55)))
     with pytest.raises(AgentgError) as error:
-        asyncio.run(sandbox.delete_chat(telegram, types.InputPeerUser(user_id=500, access_hash=2)))
+        asyncio.run(chats.delete_chat(telegram, types.InputPeerUser(user_id=500, access_hash=2)))
 
     assert deleted == {"deleted": -55}
     assert [type(request) for request in telegram.requests] == [functions.messages.DeleteChatRequest]
@@ -37,7 +37,7 @@ def test_basic_group_is_deleted_and_a_private_chat_is_not_a_chat_to_delete():
 
 def test_basic_group_needs_a_member():
     with pytest.raises(AgentgError) as error:
-        asyncio.run(sandbox.create_chat(FakeTelegram(), "agentg test", "group", []))
+        asyncio.run(chats.create_chat(FakeTelegram(), "agentg test", "group", []))
 
     assert error.value.code == "member_required"
 
@@ -52,7 +52,7 @@ def test_chat_whose_member_telegram_refuses_is_named_in_the_error():
     bot = types.InputPeerUser(user_id=500, access_hash=2)
 
     with pytest.raises(AgentgError) as error:
-        asyncio.run(sandbox.create_chat(telegram, "agentg test", "channel", [bot]))
+        asyncio.run(chats.create_chat(telegram, "agentg test", "channel", [bot]))
 
     assert error.value.code == "user_bot"
     assert error.value.details["chat"]["id"] == -1000000000077
@@ -63,7 +63,7 @@ def test_group_or_channel_is_refused_as_a_member_before_creating_anything():
     group = types.InputPeerChannel(channel_id=88, access_hash=1)
 
     with pytest.raises(AgentgError) as error:
-        asyncio.run(sandbox.create_chat(telegram, "agentg test", "supergroup", [group]))
+        asyncio.run(chats.create_chat(telegram, "agentg test", "supergroup", [group]))
 
     assert error.value.code == "not_a_user"
     assert telegram.requests == []
@@ -75,9 +75,9 @@ FORUM = types.InputPeerChannel(channel_id=77, access_hash=1)
 def test_only_a_supergroup_is_created_with_topics():
     telegram = FakeTelegram({functions.channels.CreateChannelRequest: created(77)})
 
-    asyncio.run(sandbox.create_chat(telegram, "agentg test", "supergroup", [], forum=True))
+    asyncio.run(chats.create_chat(telegram, "agentg test", "supergroup", [], forum=True))
     with pytest.raises(AgentgError) as error:
-        asyncio.run(sandbox.create_chat(telegram, "agentg test", "channel", [], forum=True))
+        asyncio.run(chats.create_chat(telegram, "agentg test", "channel", [], forum=True))
 
     assert telegram.requests[0].forum
     assert error.value.code == "needs_supergroup"
@@ -97,7 +97,7 @@ def test_created_topic_is_named_by_the_id_of_its_first_message():
     )
     telegram = FakeTelegram({functions.messages.CreateForumTopicRequest: updates})
 
-    assert asyncio.run(sandbox.create_topic(telegram, FORUM, "Support")) == {
+    assert asyncio.run(chats.create_topic(telegram, FORUM, "Support")) == {
         "topic": {"id": 12, "title": "Support"}
     }
 
@@ -132,6 +132,6 @@ def test_topics_are_listed_by_id_with_the_closed_ones_marked():
     )
     telegram = FakeTelegram({functions.messages.GetForumTopicsRequest: found})
 
-    assert asyncio.run(sandbox.list_topics(telegram, FORUM)) == {
+    assert asyncio.run(chats.list_topics(telegram, FORUM)) == {
         "topics": [{"id": 1, "title": "General"}, {"id": 12, "title": "Support", "closed": True}]
     }
