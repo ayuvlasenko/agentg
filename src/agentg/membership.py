@@ -143,7 +143,10 @@ async def _invite_state(client: TelegramClient, invite_hash: str, membership: st
     return Joined({"membership": "requested", "chat": {"title": invite.title}})
 
 
-def _joined(result: types.messages.TypeChatInviteJoinResult, seen_before: int | None = None) -> Joined:
+def _joined(
+    result: types.messages.ChatInviteJoinResultOk | types.messages.ChatInviteJoinResultWebView,
+    seen_before: int | None = None,
+) -> Joined:
     if isinstance(result, types.messages.ChatInviteJoinResultWebView):
         bot = next(user for user in result.users if user.id == result.bot_id)
         return Joined({"membership": "web_view", "bot": serialize_entity(bot)})

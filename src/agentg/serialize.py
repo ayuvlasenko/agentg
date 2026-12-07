@@ -348,7 +348,9 @@ def serialize_dialog(dialog: Dialog) -> dict:
     )
 
 
-def serialize_sent_code(sent: types.auth.TypeSentCode) -> dict:
+def serialize_sent_code(
+    sent: types.auth.SentCode | types.auth.SentCodeSuccess | types.auth.SentCodePaymentRequired,
+) -> dict:
     sent_type = getattr(sent, "type", None)
     next_type = getattr(sent, "next_type", None)
     return without_none(
