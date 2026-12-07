@@ -10,7 +10,7 @@ agentg is a Click command line on top of Telethon. Each layer below uses only it
 | --- | --- | --- |
 | Command line | `cli/` | Parses the command line, turns flags into calls, prints the JSON and sets the exit code |
 | Scenarios | `scenario_format.py`, `scenario.py` | Checks a scenario file, then runs its steps over one client per account |
-| Actions | `messages.py`, `clicks.py`, `inline.py`, `membership.py`, `members.py`, `dialogs.py`, `downloads.py`, `sandbox.py`, `bots.py`, `miniapps.py` | One user action or query each: send, press a button, join a group, list members |
+| Actions | `messages.py`, `clicks.py`, `inline.py`, `membership.py`, `members.py`, `dialogs.py`, `downloads.py`, `chats.py`, `bots.py`, `miniapps.py` | One user action or query each: send, press a button, join a group, list members |
 | Reaction | `reaction.py`, `watch.py`, `buttons.py`, `content.py` | Collects what the chat did after an action, finds a button, checks what a message may contain |
 | Telegram session | `session.py`, `login.py`, `peers.py` | Opens a client for an account, logs it in, resolves a peer |
 | Local state | `accounts.py`, `apps.py`, `config.py`, `locks.py`, `skills.py` | The config file, the account lock, the session files, the installed skill |
@@ -42,7 +42,7 @@ Each action function takes a Telethon client, the resolved peers and a `Waiting`
 - `clicks.py`: pressing a button. `press_button()` locates the button, checks that the `RequestedData` (phone consent, location, chosen peers, Mini App data) fits the button type, answers at once for a button that sends nothing to the bot, and otherwise presses it while it collects.
 - `inline.py`: an inline bot's results, and sending one of them.
 - `membership.py`: join, leave, block, unblock, add a member, remove one, ban, unban, promote, demote. `members.py`: the member list and one user's membership.
-- `dialogs.py`: the page of the account's chats. `downloads.py`: saving a message's file. `sandbox.py`: creating and deleting test groups, invite links, topics. `bots.py` and `miniapps.py`: what a bot is set up for and the links of its Mini Apps.
+- `dialogs.py`: the page of the account's chats. `downloads.py`: saving a message's file. `chats.py`: creating and deleting test groups, invite links, topics. `bots.py` and `miniapps.py`: what a bot is set up for and the links of its Mini Apps.
 
 ### Reaction
 

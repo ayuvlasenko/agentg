@@ -1,7 +1,7 @@
 import click
 from telethon import TelegramClient
 
-from agentg import sandbox
+from agentg import chats
 from agentg.cli.options import PeerCommand, account_option
 from agentg.cli.running import run_with_client
 from agentg.peers import resolve_peer
@@ -21,9 +21,7 @@ def chat() -> None:
     "(--type group) needs at least one --member. --forum gives a supergroup topics.",
 )
 @click.argument("title")
-@click.option(
-    "--type", "kind", type=click.Choice(sandbox.CHAT_TYPES), default="supergroup", show_default=True
-)
+@click.option("--type", "kind", type=click.Choice(chats.CHAT_TYPES), default="supergroup", show_default=True)
 @click.option("--member", "members", multiple=True, help="Bot or user to add. Repeat for several.")
 @click.option("--forum", is_flag=True, help="Turn topics on in the supergroup.")
 @account_option
@@ -32,7 +30,7 @@ def chat_create(
 ) -> None:
     async def work(client: TelegramClient) -> dict:
         users = [await resolve_peer(client, member) for member in members]
-        return await sandbox.create_chat(client, title, kind, users, forum)
+        return await chats.create_chat(client, title, kind, users, forum)
 
     run_with_client(account_name, work)
 
@@ -47,7 +45,7 @@ def chat_create(
 @account_option
 def chat_delete(chat_peer: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
-        return await sandbox.delete_chat(client, await resolve_peer(client, chat_peer))
+        return await chats.delete_chat(client, await resolve_peer(client, chat_peer))
 
     run_with_client(account_name, work)
 
@@ -63,7 +61,7 @@ def chat_delete(chat_peer: str, account_name: str | None) -> None:
 @account_option
 def chat_invite(chat_peer: str, request: bool, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
-        return await sandbox.invite_link(client, await resolve_peer(client, chat_peer), request)
+        return await chats.invite_link(client, await resolve_peer(client, chat_peer), request)
 
     run_with_client(account_name, work)
 
@@ -79,7 +77,7 @@ def chat_invite(chat_peer: str, request: bool, account_name: str | None) -> None
 @account_option
 def chat_topic(chat_peer: str, title: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
-        return await sandbox.create_topic(client, await resolve_peer(client, chat_peer), title)
+        return await chats.create_topic(client, await resolve_peer(client, chat_peer), title)
 
     run_with_client(account_name, work)
 
@@ -94,6 +92,6 @@ def chat_topic(chat_peer: str, title: str, account_name: str | None) -> None:
 @account_option
 def chat_topics(chat_peer: str, account_name: str | None) -> None:
     async def work(client: TelegramClient) -> dict:
-        return await sandbox.list_topics(client, await resolve_peer(client, chat_peer))
+        return await chats.list_topics(client, await resolve_peer(client, chat_peer))
 
     run_with_client(account_name, work)
